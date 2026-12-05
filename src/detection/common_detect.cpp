@@ -15,6 +15,10 @@
 
 namespace plf {
 
+// Divisor that converts a KiB value (as reported by /proc/meminfo) to GiB:
+// 1024 KiB/MiB * 1024 MiB/GiB.
+constexpr double KIB_PER_GIB = 1048576.0;
+
 // ---- CPU ----
 void detectCpu(FFContext& ctx) {
     auto cpu = readTextFile("/proc/cpuinfo");
@@ -80,7 +84,7 @@ void detectMemory(FFContext& ctx) {
     uint64_t used = avail < total ? total - avail : 0;
     char out[160];
     std::snprintf(out, sizeof out, "%.1f GiB used / %.1f GiB",
-                  used  / 1048576.0, total / 1048576.0);
+                  used  / KIB_PER_GIB, total / KIB_PER_GIB);
     ctx.memLine = std::string{out};
 }
 
@@ -104,7 +108,7 @@ void detectSwap(FFContext& ctx) {
     if (total == 0) { ctx.swapLine = std::string{"disabled"}; return; }
     uint64_t used = freek < total ? total - freek : 0;
     char out[128];
-    std::snprintf(out, sizeof out, "%.1f GiB used / %.1f GiB", used / 1048576.0, total / 1048576.0);
+    std::snprintf(out, sizeof out, "%.1f GiB used / %.1f GiB", used / KIB_PER_GIB, total / KIB_PER_GIB);
     ctx.swapLine = std::string{out};
 }
 
