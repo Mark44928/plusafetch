@@ -1,5 +1,9 @@
 # Plusafetch
 
+[![CI](https://github.com/Mark44928/Plusafetch/actions/workflows/ci.yml/badge.svg)](https://github.com/Mark44928/Plusafetch/actions/workflows/ci.yml)
+[![Pages](https://github.com/Mark44928/Plusafetch/actions/workflows/pages.yml/badge.svg)](https://github.com/Mark44928/Plusafetch/actions/workflows/pages.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 A modular **C++23** system fetch tool for **Termux (Android, unrooted)** with a **Linux** fallback.
 Fastfetch-style module registry, zero-allocation string buffers, parallel detection, single-write output.
 **No logo. Ever.** Text and data only.
