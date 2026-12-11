@@ -10,6 +10,12 @@ Fastfetch-style module registry, zero-allocation string buffers, parallel detect
 
 > Status: v0.6.0 · text-only · MIT
 
+<!-- screenshots -->
+
+## Screenshots
+
+![Plusafetch docs (live site)](docs/screenshot-web.png)
+
 ## Example
 
 ![Plusafetch — system fetch on Android 12 (Termux)](docs/screenshot.png)
