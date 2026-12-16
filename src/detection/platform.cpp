@@ -69,7 +69,7 @@ static void reapKilledChild(pid_t pid) {
     }
 }
 
-Result<std::string> execCapture(const char* const argv[], std::size_t maxBytes) {
+Result<std::string> execCapture(const char* const argv[], std::size_t maxBytes, int timeoutMs) {
     int pipefd[2];
     if (::pipe(pipefd) != 0)
         return std::unexpected(errCtx("pipe failed", errno));
@@ -84,22 +84,29 @@ Result<std::string> execCapture(const char* const argv[], std::size_t maxBytes) 
         return std::unexpected(errCtx("fork failed", errno));
     }
     if (pid == 0) {
-        // child: stdout (and stderr) into the pipe, /dev/null for stdin
+        // child: stdout into the pipe; stderr to /dev/null. Termux-api applet
+        // wrappers write diagnostic noise ("Unsupported argument type: --el ...")
+        // to stderr on every call; merging it into stdout corrupts JSON parsing
+        // and can surface the noise as a module value. stdin is /dev/null too.
         ::dup2(pipefd[1], STDOUT_FILENO);
-        ::dup2(pipefd[1], STDERR_FILENO);
         ::close(pipefd[0]); ::close(pipefd[1]);
-        int nul = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+        int nul = ::open("/dev/null", O_WRONLY | O_CLOEXEC);
+        if (nul >= 0) { ::dup2(nul, STDERR_FILENO); if (nul > 2) ::close(nul); }
+        nul = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
         if (nul >= 0) { ::dup2(nul, STDIN_FILENO); if (nul > 2) ::close(nul); }
         ::execvp(argv[0], const_cast<char* const*>(argv));
         _exit(127); // exec failed
     }
     ::close(pipefd[1]);
-    constexpr int64_t execTimeoutMs = 2000; // kill termux-api hangs; a fetch that never returns is worse than a missing module
+    // Callers tune this: 2 s default for local commands, 10 s for termux-api
+    // (cold/loaded devices have measured 5-15 s round trips). A fetch that
+    // never returns is worse than a missing module, so expiry always kills.
     std::string out;
     out.reserve(512);
     char blk[4096];
     std::size_t total = 0;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(execTimeoutMs);
+    const auto deadline = std::chrono::steady_clock::now()
+                        + std::chrono::milliseconds(timeoutMs > 0 ? timeoutMs : 2000);
     bool timedOut = false;
     bool capHit = false;
     for (;;) {
@@ -175,13 +182,6 @@ std::string stripJsonComments(std::string_view src) {
         ++i;
     }
     return out;
-}
-
-bool fileReadable(std::string_view path) {
-    int fd = ::open(std::string(path).c_str(), O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return false;
-    ::close(fd);
-    return true;
 }
 
 // Replace bytes that could forge terminal escape sequences (C0 controls, DEL)

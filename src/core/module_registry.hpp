@@ -51,9 +51,6 @@ const std::vector<const FFModuleBaseInfo*>& allModules();
 // Case-insensitive exact match on name; nullptr when absent.
 const FFModuleBaseInfo* findModule(std::string_view name);
 
-// Emit one rendered line ("Key: value") for a module into ctx.frame.
-void renderModuleLine(FFContext& ctx, const FFModuleBaseInfo& info);
-
 // Render the --format template; placeholders {name} and {~start,len} supported.
 std::string renderFormatTemplate(FFContext& ctx, std::string_view tmpl);
 

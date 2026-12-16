@@ -7,9 +7,10 @@ _plusafetch() {
         '(-w --watch)'{-w,--watch}'[refresh every N seconds]:seconds:(1 2 5 10)' \
         '--format[layout with {placeholders}]:format:' \
         '--modules[comma-separated module list]:modules:' \
+        '--exclude[drop modules from the selected layout]:modules:' \
         '--list-modules[list every registered module]' \
         '--list-themes[list built-in colour themes]' \
-        '--theme[apply a colour theme]:theme:(greenit bluney catppuccin-mocha dracula gruvbox nord rose-pine solarized tokyo-night mono)' \
+        '--theme[apply a colour theme]:theme:(greenit bluney yellen catppuccin-mocha dracula gruvbox nord rose-pine solarized tokyo-night mono)' \
         '--alert[alert rule, e.g. mem>90]:rule:(mem>80 mem>90 swap>80 disk>90 load>4 load>8 battery<20 battery<10)' \
         '--alert-hook[shell command to run on an alert]:command:_files' \
         '--alert-cooldown[seconds between hook fires]:seconds:(30 60 120 300 600)' \

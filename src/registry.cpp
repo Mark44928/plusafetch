@@ -85,15 +85,18 @@ namespace plf {
 extern const FFModuleBaseInfo kOsModuleInfo;
 extern const FFModuleBaseInfo kKernelModuleInfo;
 extern const FFModuleBaseInfo kCpuModuleInfo;
+extern const FFModuleBaseInfo kCpuFreqModuleInfo;
 extern const FFModuleBaseInfo kMemoryModuleInfo;
 extern const FFModuleBaseInfo kSwapModuleInfo;
 extern const FFModuleBaseInfo kLoadavgModuleInfo;
 extern const FFModuleBaseInfo kDiskModuleInfo;
 extern const FFModuleBaseInfo kUptimeModuleInfo;
 extern const FFModuleBaseInfo kPackagesModuleInfo;
+extern const FFModuleBaseInfo kProcessesModuleInfo;
 extern const FFModuleBaseInfo kShellModuleInfo;
 extern const FFModuleBaseInfo kTerminalModuleInfo;
 extern const FFModuleBaseInfo kLocaleModuleInfo;
+extern const FFModuleBaseInfo kLocalIpModuleInfo;
 extern const FFModuleBaseInfo kDateTimeModuleInfo;
 extern const FFModuleBaseInfo kHostModuleInfo;
 extern const FFModuleBaseInfo kBatteryModuleInfo;
@@ -109,7 +112,7 @@ extern const FFModuleBaseInfo kColorsModuleInfo;
 extern const FFModuleBaseInfo kGpuModuleInfo;
 static const FFModuleBaseInfo* const A[] = { nullptr };
 static const FFModuleBaseInfo* const B[] = { &kBatteryModuleInfo, &kBrightnessModuleInfo, nullptr };
-static const FFModuleBaseInfo* const C[] = { &kClipboardModuleInfo, &kColorsModuleInfo, &kCommandModuleInfo, &kCpuModuleInfo, nullptr };
+static const FFModuleBaseInfo* const C[] = { &kClipboardModuleInfo, &kColorsModuleInfo, &kCommandModuleInfo, &kCpuModuleInfo, &kCpuFreqModuleInfo, nullptr };
 static const FFModuleBaseInfo* const D[] = { &kDateTimeModuleInfo, &kDiskModuleInfo, nullptr };
 static const FFModuleBaseInfo* const E[] = { nullptr };
 static const FFModuleBaseInfo* const F[] = { nullptr };
@@ -118,11 +121,11 @@ static const FFModuleBaseInfo* const H[] = { &kHostModuleInfo, nullptr };
 static const FFModuleBaseInfo* const I[] = { nullptr };
 static const FFModuleBaseInfo* const J[] = { nullptr };
 static const FFModuleBaseInfo* const K[] = { &kKernelModuleInfo, nullptr };
-static const FFModuleBaseInfo* const L[] = { &kLoadavgModuleInfo, &kLocaleModuleInfo, nullptr };
+static const FFModuleBaseInfo* const L[] = { &kLoadavgModuleInfo, &kLocaleModuleInfo, &kLocalIpModuleInfo, nullptr };
 static const FFModuleBaseInfo* const M[] = { &kMemoryModuleInfo, nullptr };
 static const FFModuleBaseInfo* const N[] = { nullptr };
 static const FFModuleBaseInfo* const O[] = { &kOsModuleInfo, nullptr };
-static const FFModuleBaseInfo* const P[] = { &kPackagesModuleInfo, nullptr };
+static const FFModuleBaseInfo* const P[] = { &kPackagesModuleInfo, &kProcessesModuleInfo, nullptr };
 static const FFModuleBaseInfo* const Q[] = { nullptr };
 static const FFModuleBaseInfo* const R[] = { nullptr };
 static const FFModuleBaseInfo* const S[] = { &kSensorsModuleInfo, &kSeparatorModuleInfo, &kShellModuleInfo, &kSwapModuleInfo, nullptr };
@@ -164,12 +167,6 @@ const FFModuleBaseInfo* findModule(std::string_view name) {
         }
     }
     return nullptr;
-}
-
-// Re-exports used by the modules themselves.
-void renderModuleLine(FFContext& ctx, const FFModuleBaseInfo& info) {
-    (void)ctx;
-    printModuleDefault(const_cast<FFModuleBaseInfo*>(&info));
 }
 
 // Saturating parse for {name~a,b} slice bounds: no UB on overflow, clamps

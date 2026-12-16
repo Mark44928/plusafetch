@@ -40,10 +40,15 @@ template <typename T> using Result = std::expected<T, Error>;
 // Read one line from a text file (newline-stripped). Missing/empty -> error.
 [[nodiscard]] Result<std::string> readFirstLine(std::string_view path);
 
-// Run argv through fork+execve, capture combined stdout (bounded to maxBytes).
+// Run argv through fork+execve, capture stdout only (bounded to maxBytes);
+// the child's stderr goes to /dev/null so wrapper noise can never corrupt the
+// captured stream (e.g. termux-api applets log "Unsupported argument type" there).
 // No shell is used (args array must be NULL-terminated externally via overload).
 // On Android the PATH is searched exactly like posix_spawnp would.
-[[nodiscard]] Result<std::string> execCapture(const char* const argv[], std::size_t maxBytes = 1u << 16);
+// timeoutMs bounds the whole call; on expiry the child is SIGKILLed. Termux-api
+// round trips can take many seconds on a cold/loaded device, so those detectors
+// pass a larger budget than the 2 s default used for local commands.
+[[nodiscard]] Result<std::string> execCapture(const char* const argv[], std::size_t maxBytes = 1u << 16, int timeoutMs = 2000);
 
 // Monadic helpers kept here for reuse by every detection unit.
 [[nodiscard]] inline Result<std::string> trimVal(std::string s) {

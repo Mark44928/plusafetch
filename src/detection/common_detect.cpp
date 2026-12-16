@@ -7,10 +7,17 @@
 #if defined(__linux__)
 #include <sys/sysinfo.h>
 #endif
+#if defined(__unix__) || defined(__APPLE__)
+#include <ifaddrs.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#endif
 #include <ctime>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
+#include <cerrno>
+#include <string>
 #include <algorithm>
 
 namespace plf {
@@ -58,6 +65,105 @@ void detectCpu(FFContext& ctx) {
     char out[288];
     std::snprintf(out, sizeof out, "%s (%d cores)", name.c_str(), cores);
     ctx.cpuLine = std::string{out};
+}
+
+// ---- CPU frequency ----
+// sysfs cpufreq (kHz) on cpu0: scaling_cur_freq + scaling_max_freq; falls back
+// to cpuinfo_max_freq, then to "cpu MHz" from /proc/cpuinfo (x86). SELinux can
+// deny the sysfs nodes unrooted — every read is bounded and degrades to N/A.
+static bool readKHz(const char* path, unsigned long long& out) {
+    auto r = readFirstLine(path);
+    if (!r) return false;
+    char* end = nullptr;
+    const unsigned long long v = std::strtoull(r->c_str(), &end, 10);
+    if (end == r->c_str() || *end != '\0') return false;
+    if (v == 0 || v > 100000000ULL) return false; // 0 (suspended/absent) or >100 GHz is bogus
+    out = v;
+    return true;
+}
+
+void detectCpuFreq(FFContext& ctx) {
+    unsigned long long cur = 0, max = 0;
+    const std::string base = "/sys/devices/system/cpu/cpu0/cpufreq";
+    if (readKHz((base + "/scaling_cur_freq").c_str(), cur)) {
+        if (!readKHz((base + "/scaling_max_freq").c_str(), max))
+            readKHz((base + "/cpuinfo_max_freq").c_str(), max);
+        char out[96];
+        if (max > 0) std::snprintf(out, sizeof out, "%.2f GHz (max %.2f GHz)", cur / 1e6, max / 1e6);
+        else         std::snprintf(out, sizeof out, "%.2f GHz", cur / 1e6);
+        ctx.cpufreqLine = std::string{out};
+        return;
+    }
+    auto cpu = readTextFile("/proc/cpuinfo");
+    if (cpu) {
+        const auto pos = cpu->find("cpu MHz");
+        if (pos != std::string::npos) {
+            const auto colon = cpu->find(':', pos);
+            if (colon != std::string::npos) {
+                const double mhz = std::strtod(cpu->substr(colon + 1).c_str(), nullptr);
+                if (mhz > 0.0 && mhz < 100000.0) {
+                    char out[64];
+                    std::snprintf(out, sizeof out, "%.0f MHz", mhz);
+                    ctx.cpufreqLine = std::string{out};
+                    return;
+                }
+            }
+        }
+    }
+    ctx.cpufreqLine = std::unexpected(Error{"no cpufreq source (sysfs denied or absent)"});
+}
+
+// ---- Local IP ----
+// getifaddrs(3): first non-loopback IPv4 address, interface name included;
+// loopback (127.x) only when nothing else is assigned. Pure syscall — no
+// subprocess and no network I/O (RESEARCH.md non-goal: no public-IP lookup).
+#if defined(__unix__) || defined(__APPLE__)
+void detectLocalIp(FFContext& ctx) {
+    struct ifaddrs* list = nullptr;
+    if (::getifaddrs(&list) != 0) {
+        ctx.localIpLine = std::unexpected(Error{errCtx("getifaddrs failed", errno)});
+        return;
+    }
+    std::string bestIp, bestIf, loopIp, loopIf;
+    for (const struct ifaddrs* p = list; p != nullptr; p = p->ifa_next) {
+        if (p->ifa_addr == nullptr || p->ifa_addr->sa_family != AF_INET) continue;
+        char buf[INET_ADDRSTRLEN]{};
+        const auto* sin = reinterpret_cast<const struct sockaddr_in*>(p->ifa_addr);
+        if (::inet_ntop(AF_INET, &sin->sin_addr, buf, sizeof buf) == nullptr) continue;
+        const std::string ip{buf};
+        const std::string ifname = p->ifa_name ? p->ifa_name : "";
+        if (ip.rfind("127.", 0) == 0) {
+            if (loopIp.empty()) { loopIp = ip; loopIf = ifname; }
+            continue;
+        }
+        if (bestIp.empty()) { bestIp = ip; bestIf = ifname; }
+    }
+    ::freeifaddrs(list);
+    if (bestIp.empty()) { bestIp = std::move(loopIp); bestIf = std::move(loopIf); }
+    if (bestIp.empty()) { ctx.localIpLine = std::unexpected(Error{"no IPv4 interface"}); return; }
+    ctx.localIpLine = bestIf.empty() ? std::move(bestIp) : bestIp + " (" + bestIf + ")";
+}
+#else
+void detectLocalIp(FFContext& ctx) {
+    ctx.localIpLine = std::unexpected(Error{"getifaddrs unsupported on this platform"});
+}
+#endif
+
+// ---- Processes ----
+// sysinfo(2) `procs`: the same syscall the loadavg detector already uses,
+// which SELinux permits unrooted on Android; /proc is not needed (and on
+// Android only this UID's processes are visible there). `procs` is a u16 in
+// both glibc and Bionic, so the count saturates at 65535 — render that as
+// "65535+" so a saturated reading is never mistaken for an exact count.
+void detectProcesses(FFContext& ctx) {
+#if defined(__linux__)
+    struct sysinfo si{};
+    if (::sysinfo(&si) == 0 && si.procs > 0) {
+        ctx.procLine = si.procs >= 65535 ? "65535+" : std::to_string(si.procs);
+        return;
+    }
+#endif
+    ctx.procLine = std::unexpected(Error{"process count unavailable"});
 }
 
 // ---- Memory ----
@@ -249,11 +355,14 @@ void detectPackages(FFContext& ctx) {
 #endif
     auto whole = readTextFile(target, 8u << 20);
     if (!whole) {
-#ifdef __linux__
+        // rpm fallback: desktop Linux only. On Android the default path must
+        // stay fork-free (rpm never exists there; execvp would just fork to fail).
+#if defined(__linux__) && !defined(__ANDROID__)
         const char* rpm[] = { "rpm", "-qa", nullptr };
         auto r = execCapture(rpm, 1u << 20);
         if (r) {
             int n = 0; for (char c : *r) if (c == '\n') ++n;
+            if (!r->empty() && r->back() != '\n') ++n; // last line without trailing newline
             ctx.pkgLine = std::to_string(std::max(0, n)) + " rpm";
             return;
         }

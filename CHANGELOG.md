@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.7.0] - 2026-12-16
+
+- Added three fast, syscall-only modules to the registry (no subprocesses, all degrade gracefully to `N/A`):
+  - `cpufreq` — current and max CPU frequency from `/sys/devices/system/cpu/cpu0/cpufreq/{scaling_cur_freq,scaling_max_freq}` (kHz → GHz), falling back to `cpuinfo_max_freq` then to `cpu MHz` in `/proc/cpuinfo` (x86). SELinux-denied or absent sysfs renders `N/A`.
+  - `localip` — the first non-loopback IPv4 address plus interface name via `getifaddrs(3)`; loopback (`127.x`) is shown only when no other address is assigned. Pure syscall — never any network call (RESEARCH.md non-goal: no public-IP lookup).
+  - `processes` — running task count from `sysinfo(2)` `procs` (the same syscall the load-average detector already uses; SELinux-allowed unrooted on Android, where `/proc` hides other UIDs' processes). Shown in the `--all` layout.
+- `os` on Android now appends the API level from `ro.build.version.sdk`, rendered as `Android 12 (SDK 31)`; still a single NDK property read with no subprocess.
+- `cpufreq` and `localip` join the default layout; `processes` joins `--all`. The default path stays subprocess-free.
+- `--format` and `--json` expose the new modules (`{localip}`, `{cpufreq}`, `{processes}`; JSON keys `Local IP`, `CPU Freq`, `Processes`).
+- Extended `tests/modules-smoke.sh` with per-module value-shape checks, `--list-modules`/`--format`/`--json` coverage and a default-layout assertion; bumped the public version to 0.7.0.
+- Deep bug-audit fixes on top of the above (all with regression tests unless noted):
+  - `execCapture` now captures **stdout only** — the child's stderr goes to `/dev/null`. Termux-api applet wrappers print diagnostic noise (`Unsupported argument type: --el ...`) to stderr on every call; merging it corrupted JSON parsing (battery/sensors/telephony/wifi rendered `N/A` even when termux-api worked) and could surface stderr noise as a module value (Command/Clipboard).
+  - `execCapture` gained a per-call timeout: the 2 s default stays for local commands (alert hooks, config command, lspci, rpm), while termux-api detectors (battery fallback, sensors, telephony, wifi, clipboard, `--notify`) get 10 s — cold/loaded devices measured 5–15 s round trips, so the old 2 s cap killed working calls.
+  - `processes`: a saturated `sysinfo` u16 now renders `65535+`, never mistaken for an exact count.
+  - Sensors wishlist matching falls back to case-insensitive when no exact `-l` name matches (devices reporting `ACCELEROMETER` instead of `Accelerometer` rendered `N/A` forever); the `-l` name is still used verbatim for the `-s` query and JSON key.
+  - The Android default path no longer forks `rpm` when the dpkg DB is absent (rpm fallback is desktop-Linux only — the default path stays fork-free, per RESEARCH.md).
+  - Clipboard truncation stops at a UTF-8 boundary (never splits a multibyte character).
+  - `--watch 0` / `--watch=0` are rejected (previously they silently degraded to a one-shot fetch); a bad `-w` value now gives a watch-specific error instead of "unknown option".
+  - `--modules ''` is rejected instead of silently falling back to config/default; empty CSV tokens no longer warn.
+  - Conflicting output modes (`--json`+`--format`, `--statusline`+`--check-alerts`, `--format`+`--report`, …) are rejected with rc 64 instead of being silently shadowed.
+  - `--gen-config` template now includes `swap` + `loadavg`, matching the default layout (generating a config and running it used to silently drop those two lines).
+  - `--doctor` prints the theme line exactly once, shows the default theme's hex, and no longer claims "greenit will be used" for an unknown config theme (runs exit 2 there).
+  - Report-log hardening: `--report` refuses a symlinked log (mirrors `--html-report`); `readReport` skips lines > 16 KiB and keeps a rolling 30-sample window, so a corrupt/huge JSONL cannot buffer unboundedly.
+  - `writeConfigAtomic` retries `EINTR` on partial writes.
+  - Completions: `--exclude` is offered in bash+zsh and the missing `yellen` theme added to both; a new test asserts the completion word lists never drift from `--list-modules`/`--list-themes`.
+  - Dead code removed: unused `FFContext` fields (`jsonMode`, `formatText`, `androidRelease`/`androidModel`/`androidManufacturer` — the last three were written but never read and not covered by `resetDetection`), unused `fileReadable()`, unused `renderModuleLine()`.
+  - `rpm -qa` count fixes an off-by-one for output whose last line lacks a trailing newline.
+
 ## [0.6.0] - 2026-11-18
 
 - Added `--html-report [FILE]`: renders the report JSONL log into a standalone, offline HTML page — title, generation timestamp, sample count (last 30 max), SVG bar trends for `mem`/`swap`/`disk`/`load` plus `battery`/`temp` when present, and a table of the last 30 samples. No external assets and no JavaScript.

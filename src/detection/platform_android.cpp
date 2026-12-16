@@ -6,6 +6,7 @@
 #include "platform.hpp"
 #include <sys/utsname.h>
 #include <chrono>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include "../../third_party/nlohmann/json.hpp"
@@ -25,12 +26,18 @@ void detectOsAndroid(FFContext& ctx) {
     std::string kernelRelease;
     if (uname(&u) == 0) kernelRelease = u.release;
 
-    if (have) ctx.osLine = std::string("Android ") + release;
+    if (have) {
+        // Append the API level ("SDK 31") when the property service answers —
+        // one more NDK read, zero subprocesses, degrades to the bare release.
+        std::string sdk;
+#ifdef __ANDROID__
+        sdk = androidProp("ro.build.version.sdk");
+#endif
+        ctx.osLine = sdk.empty() ? std::string("Android ") + release
+                                 : std::string("Android ") + release + " (SDK " + sdk + ")";
+    }
     else if (!kernelRelease.empty()) ctx.osLine = std::string("Android (kernel ") + kernelRelease + ")";
     else ctx.osLine = std::unexpected(Error{"android release unknown"});
-    ctx.androidRelease = std::move(release);
-    ctx.androidModel = androidProp("ro.product.model");
-    ctx.androidManufacturer = androidProp("ro.product.manufacturer");
 }
 
 void detectHostAndroid(FFContext& ctx) {
@@ -62,7 +69,9 @@ void detectBatteryAndroid(FFContext& ctx) {
         }
     }
     const char* const argv[] = { "termux-battery-status", nullptr };
-    auto raw = execCapture(argv, 4096);
+    // 10 s budget: termux-api round trips measured 5-15 s on a cold/loaded
+    // device; the 2 s local-command default would kill a working call.
+    auto raw = execCapture(argv, 4096, 10000);
     if (!raw) { ctx.batteryLine = std::unexpected(Error{"no battery source (sysfs denied, termux-api missing)"}); return; }
     try {
         auto j = nlohmann::json::parse(*raw, nullptr, false);
@@ -99,10 +108,11 @@ void detectBatteryAndroid(FFContext& ctx) {
     }
 }
 
-// Sensors: exact names from `termux-sensor -l`; values array joined with ", ".
+// Sensors: names from `termux-sensor -l` (exact first, case-insensitive
+// fallback); values array joined with ", ".
 void detectSensorsAndroid(FFContext& ctx) {
     const char* const listArgv[] = { "termux-sensor", "-l", nullptr };
-    auto raw = execCapture(listArgv, 8192);
+    auto raw = execCapture(listArgv, 8192, 10000);
     if (!raw) { ctx.sensorLine = std::unexpected(Error{"termux-api missing"}); return; }
     std::vector<std::string> names;
     try {
@@ -123,14 +133,26 @@ void detectSensorsAndroid(FFContext& ctx) {
     int shown = 0;
     for (const auto& w : wishes) {
         auto it = std::find(names.begin(), names.end(), w.want);
-        if (it == names.end()) continue; // exact match only (case-sensitive as in -l output)
-        const char* const argv[] = { "termux-sensor", "-s", it->c_str(), "-n", "1", nullptr };
-        auto one = execCapture(argv, 8192);
+        if (it == names.end()) {
+            // Case-insensitive fallback: devices report e.g. "ACCELEROMETER"
+            // for the same sensor; exact names from -l still win.
+            std::string wantLower{w.want};
+            for (auto& c : wantLower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            it = std::find_if(names.begin(), names.end(), [&](const std::string& n) {
+                std::string low{n};
+                for (auto& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                return low == wantLower;
+            });
+        }
+        if (it == names.end()) continue;
+        const std::string& sensorName = *it; // the -l name, used verbatim for -s and as the JSON key
+        const char* const argv[] = { "termux-sensor", "-s", sensorName.c_str(), "-n", "1", nullptr };
+        auto one = execCapture(argv, 8192, 10000);
         if (!one) continue;
         try {
             auto j = nlohmann::json::parse(*one, nullptr, false);
-            if (!j.is_object() || !j.contains(w.want) || !j[w.want].is_object()) continue;
-            const auto& vs = j[w.want]["values"];
+            if (!j.is_object() || !j.contains(sensorName) || !j[sensorName].is_object()) continue;
+            const auto& vs = j[sensorName]["values"];
             if (!vs.is_array() || vs.empty()) continue;
             if (!out.empty()) out += "  ";
             std::string seg;
@@ -156,7 +178,7 @@ void detectSensorsAndroid(FFContext& ctx) {
 
 void detectTelephonyAndroid(FFContext& ctx) {
     const char* const argv[] = { "termux-telephony-deviceinfo", nullptr };
-    auto raw = execCapture(argv, 8192);
+    auto raw = execCapture(argv, 8192, 10000);
     if (!raw) { ctx.telephonyLine = std::unexpected(Error{"termux-api missing"}); return; }
     try {
         auto j = nlohmann::json::parse(*raw, nullptr, false);
@@ -188,7 +210,7 @@ void detectTelephonyAndroid(FFContext& ctx) {
 
 void detectWifiAndroid(FFContext& ctx) {
     const char* const argv[] = { "termux-wifi-connectioninfo", nullptr };
-    auto raw = execCapture(argv, 8192);
+    auto raw = execCapture(argv, 8192, 10000);
     if (!raw) { ctx.wifiLine = std::unexpected(Error{"termux-api missing"}); return; }
     try {
         auto j = nlohmann::json::parse(*raw, nullptr, false);

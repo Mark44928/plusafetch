@@ -17,8 +17,6 @@ struct FFContext {
     // Render flags
     bool color     = true;
     bool truecolor = false;
-    bool jsonMode  = false;
-    std::string formatText;     // --format template, empty => default layout
 
     // Frame output (normal mode)
     FFStrBufGuard frame;
@@ -28,6 +26,7 @@ struct FFContext {
     Result<std::string> kernelLine  {std::unexpected(Error{"unsupported"})};
     Result<std::string> hostLine    {std::unexpected(Error{"unsupported"})};
     Result<std::string> cpuLine     {std::unexpected(Error{"unsupported"})};
+    Result<std::string> cpufreqLine {std::unexpected(Error{"unsupported"})};
     Result<std::string> memLine     {std::unexpected(Error{"unsupported"})};
     Result<std::string> swapLine    {std::unexpected(Error{"unsupported"})};
     Result<std::string> loadLine    {std::unexpected(Error{"unsupported"})};
@@ -46,6 +45,8 @@ struct FFContext {
     Result<std::string> commandLine {std::unexpected(Error{"unsupported"})};
     Result<std::string> clipboardLine{std::unexpected(Error{"unsupported"})};
     Result<std::string> gpuLine      {std::unexpected(Error{"unsupported"})};
+    Result<std::string> localIpLine  {std::unexpected(Error{"unsupported"})};
+    Result<std::string> procLine     {std::unexpected(Error{"unsupported"})};
 
     // Config (from $HOME/.config/plusafetch/config.jsonc)
     std::string configCommand;    // "" => Command module shows N/A
@@ -59,12 +60,9 @@ struct FFContext {
     int  separatorLength = 14;                     // '─' count for the Separator module
     std::unordered_map<std::string, std::string> keyRenames; // module name -> custom key
 
-    // Host pieces (computed once, reused by title/host/linuxgpu)
+    // Host pieces (computed once from env, reused by the title renderer)
     std::string userName;
     std::string hostName;
-    std::string androidRelease;
-    std::string androidModel;
-    std::string androidManufacturer;
 
     FFContext() {
         const char* u = std::getenv("LOGNAME");
@@ -78,11 +76,13 @@ struct FFContext {
         ffStrbufClear(frame.b);
         auto unset = [] { return Result<std::string>(std::unexpected(Error{"unsupported"})); };
         osLine = unset(); kernelLine = unset(); hostLine = unset(); cpuLine = unset();
+        cpufreqLine = unset();
         memLine = unset(); swapLine = unset(); loadLine = unset(); diskLine = unset();
         uptimeLine = unset(); pkgLine = unset(); shellLine = unset(); terminalLine = unset();
         localeLine = unset(); dateTimeLine = unset(); batteryLine = unset(); brightnessLine = unset();
         sensorLine = unset(); telephonyLine = unset(); wifiLine = unset(); commandLine = unset();
         clipboardLine = unset(); gpuLine = unset();
+        localIpLine = unset(); procLine = unset();
     }
 };
 

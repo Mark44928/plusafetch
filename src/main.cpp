@@ -34,7 +34,7 @@ namespace {
 
 using namespace plf;
 
-constexpr const char* kVersion = "0.6.0";
+constexpr const char* kVersion = "0.7.0";
 constexpr const char* kName    = "plusafetch";
 
 struct ThemePreset { const char* name; const char* key; };
@@ -88,14 +88,15 @@ static bool parseHexColor(const std::string& in, unsigned char& r, unsigned char
 
 // Default layout: fast — only syscalls/file reads, no subprocesses.
 const char* const kDefaultStructure[] = {
-    "title", "os", "kernel", "host", "cpu", "memory", "swap", "loadavg", "disk",
-    "uptime", "packages", "shell", "terminal", "datetime", "separator", "colors",
+    "title", "os", "kernel", "host", "cpu", "cpufreq", "memory", "swap", "loadavg", "disk",
+    "uptime", "packages", "shell", "terminal", "localip", "datetime", "separator", "colors",
 };
 
-// --all adds the termux-api-backed & config modules (slow subprocesses).
+// --all adds the termux-api-backed & config modules (slow subprocesses)
+// plus the extra cheap syscall modules (processes).
 const char* const kAllStructure[] = {
-    "title", "os", "kernel", "host", "gpu", "cpu", "memory", "swap", "loadavg", "disk",
-    "uptime", "packages", "shell", "terminal", "locale", "datetime",
+    "title", "os", "kernel", "host", "gpu", "cpu", "cpufreq", "memory", "swap", "loadavg",
+    "processes", "disk", "uptime", "packages", "shell", "terminal", "localip", "locale", "datetime",
     "battery", "brightness", "sensors", "telephony", "wifi", "clipboard",
     "command",
     "separator", "colors",
@@ -158,7 +159,8 @@ bool writeConfigAtomic(const std::string& dest, const std::string& payload) {
     if (fd < 0) return false;
     for (std::size_t off = 0; off < payload.size(); ) {
         ssize_t w = ::write(fd, payload.data() + off, payload.size() - off);
-        if (w <= 0) { ::close(fd); ::unlink(tmpl); return false; }
+        if (w < 0) { if (errno == EINTR) continue; ::close(fd); ::unlink(tmpl); return false; }
+        if (w == 0) { ::close(fd); ::unlink(tmpl); return false; }
         off += static_cast<std::size_t>(w);
     }
     if (::close(fd) != 0) { ::unlink(tmpl); return false; }
@@ -208,6 +210,7 @@ void printUsage(FILE* out) {
         "  plusafetch              Show the default layout\n"
         "  plusafetch --all        Include termux-api extras (battery, sensors,\n"
         "                            telephony, wifi, clipboard, command, gpu)\n"
+        "                            and the processes count\n"
         "  plusafetch --json       JSON dump of detected modules\n"
         "  plusafetch -w [sec]     Refresh continuously (default 1s; Ctrl-C)\n"
         "  plusafetch --alert RULE      e.g. mem>90, load>8, battery<20\n"
@@ -277,17 +280,26 @@ int printDoctor() {
         }
     }
 
-    std::string themeName = "greenit (default)";
+    // One theme line, and an honest verdict: run() exits 2 on an unknown
+    // config theme — it does not silently fall back to greenit.
+    std::string themeWanted;
+    bool themeKnown = true;
     if (cfg.contains("theme") && cfg["theme"].is_string()) {
-        const std::string wanted = cfg["theme"].get<std::string>();
-        if (findTheme(wanted)) themeName = wanted;
-        else { std::printf("  theme       %s (unknown; greenit will be used)\n", wanted.c_str()); bad = true; }
+        themeWanted = cfg["theme"].get<std::string>();
+        themeKnown = findTheme(themeWanted.c_str()) != nullptr;
     }
-    if (cfg.contains("keyColor")) {
-        std::printf("  theme       %s, custom keyColor\n", themeName.c_str());
+    if (!themeKnown) {
+        std::printf("  theme       %s (unknown; runs exit 2 — see --list-themes)\n", themeWanted.c_str());
+        bad = true;
     } else {
-        const ThemePreset* hit = findTheme(themeName);
-        std::printf("  theme       %s%s%s\n", themeName.c_str(), hit ? " " : "", hit ? hit->key : "");
+        const bool themeIsDefault = themeWanted.empty();
+        const ThemePreset* hit = findTheme(themeIsDefault ? "greenit" : themeWanted.c_str());
+        const char* themeShown = themeIsDefault ? "greenit (default)" : themeWanted.c_str();
+        if (cfg.contains("keyColor")) {
+            std::printf("  theme       %s, custom keyColor\n", themeShown);
+        } else {
+            std::printf("  theme       %s%s%s\n", themeShown, hit ? " " : "", hit ? hit->key : "");
+        }
     }
 
     const char* colorterm = std::getenv("COLORTERM");
@@ -423,7 +435,9 @@ static std::vector<ReportSample> readReport(const std::string& path) {
     std::string line;
     while (std::getline(input, line)) {
         line = trimText(line);
-        if (line.empty()) continue;
+        // Bound both per-line size and buffered sample count: a corrupt or
+        // huge JSONL must not balloon memory (rolling 30-sample window).
+        if (line.empty() || line.size() > 16384) continue;
         nlohmann::json parsed = nlohmann::json::parse(line, nullptr, false);
         if (parsed.is_discarded() || !parsed.is_object()) continue;
         ReportSample sample;
@@ -441,6 +455,7 @@ static std::vector<ReportSample> readReport(const std::string& path) {
         if (parsed.contains("temp") && parsed["temp"].is_number()) sample.temp = parsed["temp"].get<double>();
         if (sample.timestamp <= 0) continue;
         samples.push_back(sample);
+        if (samples.size() > 30) samples.erase(samples.begin()); // rolling cap while reading
     }
     return samples;
 }
@@ -493,7 +508,19 @@ static double reportedTemp(const FFContext& ctx) {
            std::isfinite(value) && value > -50 && value < 150 ? value : -999;
 }
 
+static bool pathIsSymlink(const std::string& path) {
+    struct stat st{};
+    if (::lstat(path.c_str(), &st) != 0) return false;
+    return S_ISLNK(st.st_mode);
+}
+
 static bool appendReport(const FFContext& ctx, const std::string& path) {
+    // Mirror the --html-report guard: rename() would silently replace a
+    // symlinked log, so refuse it instead (rc 74 via the caller).
+    if (pathIsSymlink(path)) {
+        std::fprintf(stderr, "%s: refusing to write report log %s (symlink)\n", kName, path.c_str());
+        return false;
+    }
     std::vector<ReportSample> samples = readReport(path);
     ReportSample current;
     current.timestamp = static_cast<long long>(std::time(nullptr));
@@ -567,12 +594,6 @@ static std::string reportHtmlDefaultPath() {
     if (home && *home) return std::string{home} + "/.local/state/plusafetch/report.html";
     const char* tmp = std::getenv("TMPDIR");
     return std::string{tmp && *tmp ? tmp : "."} + "/plusafetch-report.html";
-}
-
-static bool pathIsSymlink(const std::string& path) {
-    struct stat st{};
-    if (::lstat(path.c_str(), &st) != 0) return false;
-    return S_ISLNK(st.st_mode);
 }
 
 static std::string htmlEscape(std::string_view in) {
@@ -802,6 +823,7 @@ int run(int argc, char** argv) {
     std::string htmlReportPath;
     std::string formatText;
     std::string modulesCsv;
+    bool modulesSet = false;   // --modules given (even empty) disables config/default fallback
     std::string excludeCsv;
     bool wantListThemes = false;
     std::string themeName;
@@ -819,17 +841,27 @@ int run(int argc, char** argv) {
             watchSeconds = 1;
             if (i + 1 < argc) {
                 std::string_view next{argv[i + 1]};
-                bool digits = !next.empty() && next.size() <= 5;
-                for (char c : next) if (c < '0' || c > '9') { digits = false; break; }
-                if (digits) { watchSeconds = std::atoi(std::string(next).c_str()); ++i; }
+                // Consume only values that cannot be another option; a bad
+                // value is a clear watch-specific error, not a stray
+                // "unknown option" for the next argv slot. 0 s is rejected:
+                // it would silently degrade to a one-shot fetch.
+                if (!next.empty() && next.front() != '-') {
+                    bool digits = next.size() <= 5;
+                    for (char c : next) if (c < '0' || c > '9') { digits = false; break; }
+                    if (!digits) { std::fprintf(stderr, "%s: --watch needs whole seconds (1-3600)\n", kName); return 64; }
+                    watchSeconds = std::atoi(std::string(next).c_str());
+                    if (watchSeconds < 1) { std::fprintf(stderr, "%s: --watch interval must be at least 1 second\n", kName); return 64; }
+                    ++i;
+                }
             }
         }
         else if (a.rfind("--watch=", 0) == 0) {
             std::string_view val = a.substr(8);
             bool digits = !val.empty() && val.size() <= 5;
             for (char c : val) if (c < '0' || c > '9') { digits = false; break; }
-            if (!digits) { std::fprintf(stderr, "%s: --watch needs whole seconds\n", kName); return 64; }
+            if (!digits) { std::fprintf(stderr, "%s: --watch needs whole seconds (1-3600)\n", kName); return 64; }
             watchSeconds = std::atoi(std::string(val).c_str());
+            if (watchSeconds < 1) { std::fprintf(stderr, "%s: --watch interval must be at least 1 second\n", kName); return 64; }
         }
         else if (a == "--notify") wantNotify = true;
         else if (a == "--check-alerts") wantCheckAlerts = true;
@@ -877,8 +909,8 @@ int run(int argc, char** argv) {
         else if (a == "--help" || a == "-h") wantHelp = true;
         else if (a == "--format" && i + 1 < argc) { formatText = argv[++i]; formatSet = true; }
         else if (a.rfind("--format=", 0) == 0) { formatText = std::string(a.substr(9)); formatSet = true; }
-        else if (a == "--modules" && i + 1 < argc) modulesCsv = argv[++i];
-        else if (a.rfind("--modules=", 0) == 0) modulesCsv = std::string(a.substr(10));
+        else if (a == "--modules" && i + 1 < argc) { modulesCsv = argv[++i]; modulesSet = true; }
+        else if (a.rfind("--modules=", 0) == 0) { modulesCsv = std::string(a.substr(10)); modulesSet = true; }
         else if (a == "--exclude" && i + 1 < argc) excludeCsv = argv[++i];
         else if (a.rfind("--exclude=", 0) == 0) excludeCsv = std::string(a.substr(10));
         else { std::fprintf(stderr, "%s: unknown option '%.*s'\n", kName, (int)a.size(), a.data()); return 64; }
@@ -950,6 +982,22 @@ int run(int argc, char** argv) {
         return 0;
     }
     if (wantDoctor) return printDoctor();
+    // Output modes are mutually exclusive (report + html-report are one group):
+    // otherwise later flags would be silently ignored by an earlier mode.
+    // Checked after the self-contained early returns (--version/--help/--list*/--doctor).
+    {
+        int modeGroups = 0;
+        if (wantJson) ++modeGroups;
+        if (formatSet) ++modeGroups;
+        if (wantStatusline) ++modeGroups;
+        if (wantReport || wantHtmlReport) ++modeGroups;
+        // --alert without --watch implies check mode; count the group once.
+        if (wantCheckAlerts || (!cliAlerts.empty() && watchSeconds == 0)) ++modeGroups;
+        if (modeGroups > 1) {
+            std::fprintf(stderr, "%s: use only one output mode (--json, --format, --statusline, --report/--html-report, --check-alerts)\n", kName);
+            return 64;
+        }
+    }
     // --html-report alone is a pure render of the log: no module detection needed.
     if (wantHtmlReport && !wantReport) return emitHtmlReport(reportPath, htmlReportPath) ? 0 : 74;
     if (!themeName.empty() && !findTheme(themeName)) {
@@ -1123,7 +1171,7 @@ int run(int argc, char** argv) {
             "// Plusafetch config (JSONC — comments allowed).\n"
             "{\n"
             "  // Modules in display order; remove or reorder as you like.\n"
-            "  \"modules\": [\"title\",\"os\",\"kernel\",\"host\",\"cpu\",\"memory\",\"disk\",\"uptime\",\"packages\",\"shell\",\"terminal\",\"datetime\",\"separator\",\"colors\"],\n"
+            "  \"modules\": [\"title\",\"os\",\"kernel\",\"host\",\"cpu\",\"cpufreq\",\"memory\",\"swap\",\"loadavg\",\"disk\",\"uptime\",\"packages\",\"shell\",\"terminal\",\"localip\",\"datetime\",\"separator\",\"colors\"],\n"
             "  \"colors\": true,          // master color switch\n"
             "  \"truecolor\": true,        // use 24-bit ANSI (\\033[38;2;R;G;Bm) keys & blocks\n"
             "  // \"keyColor\": \"#78B4FF\",   // hex RGB (or [r,g,b]) for the key column\n"
@@ -1154,7 +1202,7 @@ int run(int argc, char** argv) {
     };
     if (cfg.contains("modules") && !cfg["modules"].is_array())
         std::fprintf(stderr, "%s: warning: config 'modules' must be an array of strings/objects (ignoring it)\n", kName);
-    if (!modulesCsv.empty()) {
+    if (modulesSet) {
         std::string_view s{modulesCsv};
         std::size_t pos = 0;
         while (pos < s.size()) {
@@ -1162,7 +1210,7 @@ int run(int argc, char** argv) {
             std::string_view tok = s.substr(pos, comma == std::string_view::npos ? s.size() - pos : comma - pos);
             while (!tok.empty() && (tok.front() == ' ' || tok.front() == '\t')) tok.remove_prefix(1);
             while (!tok.empty() && (tok.back() == ' ' || tok.back() == '\t')) tok.remove_suffix(1);
-            addName(tok);
+            if (!tok.empty()) addName(tok); // empty tokens (",," / trailing comma) are skipped silently
             if (comma == std::string_view::npos) break;
             pos = comma + 1;
         }
@@ -1364,7 +1412,7 @@ int run(int argc, char** argv) {
     if (wantNotify) {
 #if defined(__ANDROID__)
         const char* const argv[] = { "termux-notification", "--title", "Plusafetch", "--content", "Fetch complete", nullptr };
-        auto r = execCapture(argv, 64); // fire-and-forget
+        auto r = execCapture(argv, 64, 10000); // fire-and-forget; termux-api gets the slower budget
         (void)r;
 #else
         std::fprintf(stderr, "%s: --notify is Android-only (install termux-api)\n", kName);

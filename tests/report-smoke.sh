@@ -88,4 +88,28 @@ if PLUSAFETCH_CONFIG="$TMP/missing.jsonc" "$BIN" --html-report "$TMP/link.html" 
   echo 'html-report: symlink output was not refused' >&2; exit 1
 fi
 test "$(cat "$TMP/target.html")" = 'orig'
+
+# a symlinked report LOG is refused by --report too (rename would silently
+# replace the symlink), target untouched, rc 74
+printf '{"ts":1750000000,"mem":5}\n' > "$TMP/reallog.jsonl"
+ln -s "$TMP/reallog.jsonl" "$TMP/linklog.jsonl"
+set +e
+PLUSAFETCH_CONFIG="$TMP/missing.jsonc" "$BIN" --report --report-file "$TMP/linklog.jsonl" >/dev/null 2>&1
+linkrc=$?
+set -e
+[ "$linkrc" -eq 74 ] || { echo "report: symlinked log rc=$linkrc (want 74)" >&2; exit 1; }
+test "$(cat "$TMP/reallog.jsonl")" = '{"ts":1750000000,"mem":5}' || { echo 'report: symlink target was modified' >&2; exit 1; }
+
+# a huge corrupt line mid-log is skipped, valid samples around it survive
+python3 - "$TMP/huge.jsonl" <<'PY'
+import sys
+with open(sys.argv[1], 'w', encoding='utf-8') as f:
+    f.write('{"ts":1750000000,"mem":10}\n')
+    f.write('x' * 200000 + '\n')
+    f.write('{"ts":1750000002,"mem":20}\n')
+PY
+PLUSAFETCH_CONFIG="$TMP/missing.jsonc" "$BIN" --html-report "$TMP/huge.html" --report-file "$TMP/huge.jsonl" >/dev/null
+rows=$(grep -c '<tr><td>' "$TMP/huge.html")
+[ "$rows" -eq 2 ] || { echo "html-report: expected 2 rows around the huge corrupt line, got $rows" >&2; exit 1; }
+
 echo 'html-report smoke: ok'

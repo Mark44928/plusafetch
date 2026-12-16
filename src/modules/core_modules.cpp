@@ -27,6 +27,33 @@ extern const FFModuleBaseInfo kDiskModuleInfo{ "disk", "Disk", "root filesystem 
     [](const FFContext& ctx) -> Result<std::string> { return ctx.diskLine; },
     &printModuleDefault, &jsonResultDefault, &jsonConfigDefault, kDiskFormat };
 
+// ---- CPU frequency ----
+static void detectCpuFreqModule(FFContext& ctx) { detectCpuFreq(ctx); }
+static const char* const kCpuFreqFormat[] = {"cpufreq", nullptr};
+extern const FFModuleBaseInfo kCpuFreqModuleInfo{ "cpufreq", "CPU Freq", "current/max CPU frequency (sysfs cpufreq)",
+    &initOptionsDefault, &destroyOptionsDefault, nullptr,
+    &detectCpuFreqModule,
+    [](const FFContext& ctx) -> Result<std::string> { return ctx.cpufreqLine; },
+    &printModuleDefault, &jsonResultDefault, &jsonConfigDefault, kCpuFreqFormat };
+
+// ---- Local IP ----
+static void detectLocalIpModule(FFContext& ctx) { detectLocalIp(ctx); }
+static const char* const kLocalIpFormat[] = {"localip", nullptr};
+extern const FFModuleBaseInfo kLocalIpModuleInfo{ "localip", "Local IP", "first non-loopback IPv4 address (getifaddrs, no network calls)",
+    &initOptionsDefault, &destroyOptionsDefault, nullptr,
+    &detectLocalIpModule,
+    [](const FFContext& ctx) -> Result<std::string> { return ctx.localIpLine; },
+    &printModuleDefault, &jsonResultDefault, &jsonConfigDefault, kLocalIpFormat };
+
+// ---- Processes ----
+static void detectProcessesModule(FFContext& ctx) { detectProcesses(ctx); }
+static const char* const kProcessesFormat[] = {"processes", nullptr};
+extern const FFModuleBaseInfo kProcessesModuleInfo{ "processes", "Processes", "number of running tasks (sysinfo)",
+    &initOptionsDefault, &destroyOptionsDefault, nullptr,
+    &detectProcessesModule,
+    [](const FFContext& ctx) -> Result<std::string> { return ctx.procLine; },
+    &printModuleDefault, &jsonResultDefault, &jsonConfigDefault, kProcessesFormat };
+
 // ---- Load average ----
 static void detectLoadavgModule(FFContext& ctx) { detectLoadavg(ctx); }
 static const char* const kLoadavgFormat[] = {"loadavg", nullptr};
@@ -161,7 +188,7 @@ static void printSeparatorModule(void*) noexcept {
     ffStrbufAppendS(ctx.frame.b, reset);
     ffStrbufAppendC(ctx.frame.b, '\n');
 }
-extern const FFModuleBaseInfo kSeparatorModuleInfo{ "separator", "Separator", "a dim ASCII separator line",
+extern const FFModuleBaseInfo kSeparatorModuleInfo{ "separator", "Separator", "a dim separator line (config: separatorLength)",
     &initOptionsDefault, &destroyOptionsDefault, nullptr,
     &detectSeparatorModule,
     [](const FFContext&) -> Result<std::string> { return std::unexpected(Error{""}); },
@@ -241,13 +268,22 @@ extern const FFModuleBaseInfo kCommandModuleInfo{ "command", "Command", "run a s
 static void detectClipboardModule(FFContext& ctx) {
 #if defined(__ANDROID__)
     const char* const argv[] = { "termux-clipboard-get", nullptr };
+    // 10 s budget: termux-api round trips measured 5-15 s on a cold/loaded
+    // device; the 2 s local-command default would kill a working call.
+    auto r = execCapture(argv, 4096, 10000);
 #else
     const char* const argv[] = { "xclip", "-o", "-selection", "clipboard", nullptr };
-#endif
     auto r = execCapture(argv, 4096);
+#endif
     if (!r) { ctx.clipboardLine = std::unexpected(Error{"clipboard unavailable"}); return; }
     std::string s{*r};
-    if (s.size() > 50) s = s.substr(0, 50) + "…";
+    if (s.size() > 50) {
+        s.resize(50);
+        // Back off to a UTF-8 boundary: never cut a multibyte char in half
+        // (continuation bytes are 10xxxxxx).
+        while (!s.empty() && (static_cast<unsigned char>(s.back()) & 0xC0) == 0x80) s.pop_back();
+        if (!s.empty()) s += "…";
+    }
     ctx.clipboardLine = trimVal(s).and_then(requireNonEmpty);
 }
 static const char* const kClipboardFormat[] = {"clipboard", nullptr};

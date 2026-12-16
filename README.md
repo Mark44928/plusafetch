@@ -8,7 +8,7 @@ A modular **C++23** system fetch tool for **Termux (Android, unrooted)** with a 
 Fastfetch-style module registry, zero-allocation string buffers, parallel detection, single-write output.
 **No logo. Ever.** Text and data only.
 
-> Status: v0.6.0 · text-only · MIT
+> Status: v0.7.0 · text-only · MIT
 
 <!-- screenshots -->
 
@@ -70,7 +70,7 @@ plusafetch
 | Command | Effect |
 | --- | --- |
 | `plusafetch` | default layout (fast: syscalls + files only) |
-| `plusafetch --all` | adds termux-api modules (Android): battery, sensors, telephony, wifi, clipboard, command, gpu |
+| `plusafetch --all` | adds termux-api modules (Android): battery, sensors, telephony, wifi, clipboard, command, gpu — plus the `processes` count |
 | `plusafetch --json` | JSON dump of detected modules (`null` when a module is Unsupported) |
 | `plusafetch -w [sec]` / `--watch [sec]` | refresh continuously (default 1s, Ctrl-C to stop; not with `--json`) |
 | `plusfet` | short alias — installed as a `plusfet` symlink to `plusafetch` |
@@ -106,8 +106,8 @@ JSONC with comments (stripped before strict parsing). `$XDG_CONFIG_HOME` is hono
 ```jsonc
 {
   // display order of modules
-  "modules": ["title","os","kernel","host","cpu","memory","disk","uptime",
-              "packages","shell","terminal","datetime","separator","colors"],
+  "modules": ["title","os","kernel","host","cpu","cpufreq","memory","swap","loadavg","disk",
+              "uptime","packages","shell","terminal","localip","datetime","separator","colors"],
   // per-module key rename: {"name": "cpu", "key": "Processor"} (render + JSON)
   "colors": true,      // master switch
   "truecolor": true,   // 24-bit ANSI (\\033[38;2;R;G;Bm)
@@ -239,22 +239,25 @@ or source them directly: `source completions/plusafetch.bash`.
 
 ## What shows up where
 
-**Core modules (all platforms, no subprocesses):** title, os*, kernel, host*, cpu, memory, disk, uptime, packages, shell, terminal, locale, datetime, separator, colors.
+**Core modules (all platforms, no subprocesses):** title, os*, kernel, host*, cpu, cpufreq, memory, swap, loadavg, disk, uptime, packages, shell, terminal, localip, locale, datetime, separator, colors — plus processes (`--all`).
 
-\* Android (Termux): `Os` from `ro.build.version.release` via the NDK property service (`__system_property_get`), `Host/Title` from `ro.product.model` — no subprocess. Linux: `/etc/os-release` and `gethostname()`.
+\* Android (Termux): `Os` from `ro.build.version.release` + `ro.build.version.sdk` (rendered as `Android 12 (SDK 31)`) via the NDK property service (`__system_property_get`), `Host/Title` from `ro.product.model` — no subprocess. Linux: `/etc/os-release` and `gethostname()`.
 
 | Module | Source | If unavailable |
 | --- | --- | --- |
-| OS | `/etc/os-release` (Linux) / NDK props (Android) | `N/A` |
+| OS | `/etc/os-release` (Linux) / NDK props incl. SDK level (Android) | `N/A` |
 | Kernel | `uname()` | `N/A` |
 | CPU | `/proc/cpuinfo` (`model name`/`Hardware`/`Processor` + core count) | `N/A` |
+| CPU Freq | `/sys/devices/system/cpu/cpu0/cpufreq/*` (kHz → GHz, cur + max); falls back to `cpu MHz` from `/proc/cpuinfo` | `N/A` |
 | Memory | `/proc/meminfo` (`MemTotal`/`MemAvailable`) | `N/A` |
 | Disk | Android: `statvfs("/data")` · Linux: `statvfs("/")` | `N/A` |
 | Uptime | `CLOCK_BOOTTIME` (kernel boot time incl. suspend — works unrooted); falls back to `/proc/uptime` | `N/A` |
 | Packages | dpkg `status` paragraphs / `rpm -qa` | `N/A` |
+| Processes | `sysinfo(2)` `procs` (SELinux-allowed unrooted on Android; u16, caps at 65535; `--all` layout) | `N/A` |
+| Local IP | `getifaddrs(3)` — first non-loopback IPv4 + interface name; loopback only if nothing else is assigned; never any network call | `N/A` |
 | Shell/Terminal/Locale/DateTime | env / `std::time` | `N/A` |
 | Battery | `/sys/class/power_supply/*` (Linux/Android, fast); `termux-battery-status` (Android fallback) | `N/A` |
-| Sensors | `termux-sensor -l` → `-s <name> -n 1` exact-name wishlist (accel, light, proximity, gyro) | `N/A` |
+| Sensors | `termux-sensor -l` → `-s <name> -n 1` name wishlist (accel, light, proximity, gyro; exact match, case-insensitive fallback) | `N/A` |
 | Telephony | `termux-telephony-deviceinfo` | `N/A` |
 | WiFi | `termux-wifi-connectioninfo` (surfaces `API_ERROR` if location off) | `N/A` |
 | Brightness | Android: **always N/A** — `termux-brightness` is write-only; Linux: best-effort `/sys/class/backlight/*` | `N/A` |
@@ -265,7 +268,7 @@ or source them directly: `source completions/plusafetch.bash`.
 
 ## Performance
 
-Default layout does **zero subprocesses** — everything is a `uname()`/`statvfs()`/bounded file read (plus one `opendir`-free dpkg parse of a few hundred KiB) — and detection fans out over `std::jthread`. On an unrooted MediaTek Helio P22, median wall time from process start to single `write()` is **≈23 ms** (measured 22–30 ms over 30 runs). Independent modules (CPU, Memory, Disk, Battery…) each write only their own `FFContext` slot before the render phase joins.
+Default layout does **zero subprocesses** — everything is a `uname()`/`statvfs()`/`getifaddrs()`/`sysinfo()` syscall, a bounded sysfs/`/proc` file read (plus one `opendir`-free dpkg parse of a few hundred KiB) — and detection fans out over `std::jthread`. On an unrooted MediaTek Helio P22, median wall time from process start to single `write()` is **≈28 ms** (measured 26–30 ms over 12 runs on 0.7.0, which added the `cpufreq` and `localip` syscall modules; 0.6.0 measured 22–30 ms without them). The post-audit build re-measured the same default-path performance (interleaved A/B, 30 runs each: identical median and min — no regression). Independent modules (CPU, Memory, Disk, Battery…) each write only their own `FFContext` slot before the render phase joins.
 
 > The <15 ms aspiration is not fully met including process startup on this device class; the detection phase itself is sub-millisecond. `--all` (Android) spawns long-lived termux-api subprocesses and runs them in parallel — total ≈0.5 s, by design, and the default path never pays for them.
 
@@ -276,22 +279,22 @@ Same device and shell, 20 runs after one warm-up, stdout discarded
 
 | Run | median | min |
 |---|---:|---:|
-| `plusafetch` (default layout) | **23.5 ms** | 20.0 ms |
+| `plusafetch` (default layout, 0.7.0) | **28 ms** | 26 ms |
 | `fastfetch --pipe` (android12-fastfetch) | 716.3 ms | 625.8 ms |
 | `fastfetch -c none --pipe` (pure defaults, no user config) | 461.1 ms | 403.6 ms |
 | `fastfetch -c none --pipe --logo none --structure title:os:kernel:host:cpu:memory:disk:uptime:packages:shell:terminal:datetime` | 346.4 ms | 277.5 ms |
 
-The last fastfetch row is the fairer comparison: it matches the eleven
-modules shared with Plusafetch's default layout and disables the logo. The
-pure-defaults row (`-c none`) still runs fastfetch's full 27-row layout, so
-the 19× gap there is module count as much as startup cost.
-Plusafetch is ~15× faster here because the default path spawns no
+The last fastfetch row is the fairer comparison: it covers the classic core
+modules Plusafetch's default layout is built on (0.7.0 added `cpufreq` and
+`localip`) and disables the logo. The pure-defaults row (`-c none`) still runs
+fastfetch's full 27-row layout, so the 16× gap there is module count as much as
+startup cost. Plusafetch is ~12× faster here because the default path spawns no
 subprocesses and has a small fixed module set.
 
 | | Plusafetch | fastfetch |
 |---|---|---|
-| Language / binary | C++23 · 396 KB | C · 2.0 MB |
-| Modules | 24 | 100+ |
+| Language / binary | C++23 · ≈420 KB | C · 2.0 MB |
+| Modules | 28 | 100+ |
 | Logo | none, by design | ASCII/image logo |
 | Platforms | Termux/Android, Linux, macOS | Linux, macOS, Windows, BSD… |
 | Themes | 11 built-in `--theme` presets | theme = config file |
