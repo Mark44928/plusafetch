@@ -34,7 +34,7 @@ namespace {
 
 using namespace plf;
 
-constexpr const char* kVersion = "0.7.0";
+constexpr const char* kVersion = "0.8.0";
 constexpr const char* kName    = "plusafetch";
 
 struct ThemePreset { const char* name; const char* key; };
@@ -66,6 +66,16 @@ static bool wholeSeconds(std::string_view s, int& out) {
     }
     out = value;
     return true;
+}
+
+static bool envNoColor() {
+    const char* v = std::getenv("NO_COLOR");
+    return v && *v;
+}
+
+static bool termIsDumb() {
+    const char* t = std::getenv("TERM");
+    return t && std::strcmp(t, "dumb") == 0;
 }
 
 static bool parseHexColor(const std::string& in, unsigned char& r, unsigned char& g, unsigned char& b) {
@@ -204,49 +214,54 @@ bool writeConfigAtomic(const std::string& dest, const std::string& payload) {
 
 void printUsage(FILE* out) {
     std::fprintf(out,
-        "plusafetch %s — modular C++23 system fetch for Termux/Android and Linux\n"
+        "plusafetch %s - modular C++23 system fetch for Termux/Android and Linux\n"
         "\n"
         "USAGE:\n"
-        "  plusafetch              Show the default layout\n"
-        "  plusafetch --all        Include termux-api extras (battery, sensors,\n"
-        "                            telephony, wifi, clipboard, command, gpu)\n"
-        "                            and the processes count\n"
-        "  plusafetch --json       JSON dump of detected modules\n"
-        "  plusafetch -w [sec]     Refresh continuously (default 1s; Ctrl-C)\n"
-        "  plusafetch --alert RULE      e.g. mem>90, load>8, battery<20\n"
-        "  plusafetch --check-alerts    one-shot check; exit 1 on a hit\n"
-        "  plusafetch --alert-hook CMD  shell command to run on an alert\n"
-        "  plusafetch --format FMT Placeholders like {os}, {cpu}, {memory};\n"
-        "                            slices: {os~0,5}\n"
-        "  plusafetch --modules a,b Comma-separated module list\n"
-        "                            (default: config or built-in)\n"
-        "  plusafetch --exclude a,b   Drop modules from the selected/default layout\n"
-        "  plusafetch --list-modules   List every registered module\n"
-        "  plusafetch --list-themes    List built-in colour themes\n"
-        "  plusafetch --theme <name>   Apply a colour theme (key colours)\n"
-        "  plusafetch --values-only    Print values only (no key column)\n"
-        "  plusafetch --verify-config  Validate $HOME/.config/plusafetch/\n"
-        "                            config.jsonc (exit 0 if valid)\n"
-        "  plusafetch --doctor       Diagnose config, theme, color and modules\n"
-        "  plusafetch --statusline   Print one compact memory/swap/disk/load line\n"
-        "  plusafetch --report       Save a sample and print a 30-run trend sparkline\n"
-        "  plusafetch --html-report [FILE]  Write a standalone offline HTML trend report\n"
-        "                            (renders the log; combine with --report to\n"
-        "                            append; default: XDG state report.html)\n"
-        "  plusafetch --report-file FILE   Use FILE for the report log\n"
-        "                            (--report/--html-report; default: XDG state)\n"
-        "  plusafetch --gen-config     Write default config to\n"
-        "                            $HOME/.config/plusafetch/config.jsonc\n"
-        "  plusafetch --notify         Send a Termux notification when done\n"
-        "                            (Android)\n"
-        "  plusafetch --no-color       Disable colors\n"
-        "  plusafetch --color          Always emit colors (even when piped)\n"
-        "  plusafetch --version, -v   Show version\n"
-        "  plusafetch --help, -h      Show this help\n"
+        "  plusafetch [options]\n"
+        "\n"
+        "DISPLAY:\n"
+        "  (default)                 Show the default layout\n"
+        "  --all                     Add termux-api extras (battery, sensors, telephony,\n"
+        "                              wifi, clipboard, command, gpu) + processes\n"
+        "  --modules a,b             Comma-separated module list (default: config/builtin)\n"
+        "  --exclude a,b             Drop modules from the selected/default layout\n"
+        "  --values-only             Print values only (no key column)\n"
+        "  --no-color                Disable colors (also: NO_COLOR=1, piped output)\n"
+        "  --color                   Always emit colors (even when piped)\n"
+        "  -w, --watch [sec]         Refresh continuously (default 1s; Ctrl-C)\n"
+        "  --notify                  Send a Termux notification when done (Android)\n"
+        "\n"
+        "OUTPUT MODES:\n"
+        "  --json                    JSON dump of detected modules (null = unsupported)\n"
+        "  --format FMT              Template: {os}, {cpu}, {memory}; slices {os~0,5}\n"
+        "  --statusline              One compact memory/swap/disk/load line\n"
+        "  --report                  Save a sample and print a 30-run trend sparkline\n"
+        "  --html-report [FILE]      Write a standalone offline HTML trend report\n"
+        "                              (renders the log; default: XDG state report.html)\n"
+        "  --report-file FILE        Use FILE for the report log\n"
+        "\n"
+        "THEMES:\n"
+        "  --list-themes             List built-in colour themes (with previews)\n"
+        "  --theme <name>            Apply a colour theme (key/title colour)\n"
+        "\n"
+        "ALERTS:\n"
+        "  --alert RULE              e.g. mem>90, load>8, battery<20; repeatable\n"
+        "  --check-alerts            One-shot check; exit 1 on a hit\n"
+        "  --alert-hook CMD          Shell command to run when an alert fires\n"
+        "  --alert-cooldown SEC      Minimum seconds between hook fires (default 60)\n"
+        "\n"
+        "CONFIG & DIAGNOSTICS:\n"
+        "  --gen-config              Write default config to\n"
+        "                              $HOME/.config/plusafetch/config.jsonc\n"
+        "  --verify-config           Validate that config.jsonc (exit 0 if valid)\n"
+        "  --doctor                  Diagnose config, theme, color and modules\n"
+        "  --list-modules            List every registered module\n"
+        "  --version, -v             Show version\n"
+        "  --help, -h                Show this help\n"
         "\n"
         "CONFIG: $HOME/.config/plusafetch/config.jsonc (JSONC)\n"
-        "  { \"modules\": [\"os\", \"cpu\", ...], \"colors\": true, \"truecolor\": true,\n"
-        "    \"command\": \"date\", \"commandKey\": \"Uptime\" }\n"
+        "  { \"modules\": [\"os\", \"cpu\", ...], \"theme\": \"greenit\", \"alignKeys\": true,\n"
+        "    \"colors\": true, \"truecolor\": true, \"command\": \"date\" }\n"
         "\n"
         "No logo, ever. Text and data only.\n", kVersion);
 }
@@ -257,7 +272,7 @@ void printListModules() {
     }
 }
 
-int printDoctor() {
+int printDoctor(int colorMode = 0) {
     bool bad = false;
     const std::string path = configPath();
     std::printf("plusafetch doctor\n");
@@ -303,11 +318,23 @@ int printDoctor() {
     }
 
     const char* colorterm = std::getenv("COLORTERM");
-    const char* term = std::getenv("TERM");
-    const char* color = (colorterm && (std::strstr(colorterm, "truecolor") || std::strstr(colorterm, "24bit")))
-                            ? "truecolor"
-                            : (term && std::strcmp(term, "dumb") != 0) ? "ANSI" : "off";
-    std::printf("  color       %s\n", color);
+    const bool truecolorEnv = colorterm && (std::strstr(colorterm, "truecolor") || std::strstr(colorterm, "24bit"));
+    const bool cfgColors = !cfg.contains("colors") || (cfg["colors"].is_boolean() ? cfg["colors"].get<bool>() : true);
+    const bool cfgTrue = cfg.contains("truecolor") && cfg["truecolor"].is_boolean() && cfg["truecolor"].get<bool>();
+    const bool tty = isatty(STDOUT_FILENO) != 0;
+    std::string colorNote;
+    if (colorMode == 1) colorNote = (truecolorEnv || cfgTrue) ? "truecolor" : "ANSI";
+    else if (colorMode == -1) colorNote = "off (--no-color)";
+    else if (!cfgColors) colorNote = "off (config colors:false)";
+    else if (envNoColor()) colorNote = "off (NO_COLOR)";
+    else if (termIsDumb()) colorNote = "off (TERM=dumb)";
+    else if (!tty) colorNote = "off (stdout is not a TTY; --color forces it)";
+    else colorNote = (truecolorEnv || cfgTrue) ? "truecolor" : "ANSI";
+    std::printf("  color       %s\n", colorNote.c_str());
+
+    const bool alignKeys = !cfg.contains("alignKeys") || (cfg["alignKeys"].is_boolean() ? cfg["alignKeys"].get<bool>() : true);
+    const bool hideKeys = cfg.contains("hideKeys") && cfg["hideKeys"].is_boolean() && cfg["hideKeys"].get<bool>();
+    std::printf("  keys        %s\n", hideKeys ? "values only (hideKeys)" : alignKeys ? "aligned" : "unaligned (alignKeys:false)");
 
     const size_t defaultCount = sizeof(kDefaultStructure) / sizeof(kDefaultStructure[0]);
     const size_t allCount = sizeof(kAllStructure) / sizeof(kAllStructure[0]);
@@ -978,10 +1005,21 @@ int run(int argc, char** argv) {
     }
     if (wantList) { printListModules(); return 0; }
     if (wantListThemes) {
-        for (const auto& t : kThemes) std::printf("%-18s %s\n", t.name, t.key);
+        // Previews use the theme colour when colour output is active; this
+        // returns before the full config/color resolution, so honour the CLI
+        // flag, TTY, TERM=dumb and NO_COLOR directly.
+        const bool previewColor = colorMode == 1 ||
+            (colorMode != -1 && !envNoColor() && !termIsDumb() && isatty(STDOUT_FILENO) != 0);
+        for (const auto& t : kThemes) {
+            std::printf("%-18s %s", t.name, t.key);
+            unsigned char r = 0, g = 0, b = 0;
+            if (previewColor && parseHexColor(t.key, r, g, b))
+                std::printf("  \033[38;2;%u;%u;%umKey\033[0m: value", (unsigned)r, (unsigned)g, (unsigned)b);
+            std::printf("\n");
+        }
         return 0;
     }
-    if (wantDoctor) return printDoctor();
+    if (wantDoctor) return printDoctor(colorMode);
     // Output modes are mutually exclusive (report + html-report are one group):
     // otherwise later flags would be silently ignored by an earlier mode.
     // Checked after the self-contained early returns (--version/--help/--list*/--doctor).
@@ -1045,6 +1083,10 @@ int run(int argc, char** argv) {
             std::fprintf(stderr, "%s: 'boldKeys' is %s (expected bool) — ignored\n", kName, j["boldKeys"].type_name());
         if (j.contains("separatorLength") && !j["separatorLength"].is_number())
             std::fprintf(stderr, "%s: 'separatorLength' is %s (expected number) — ignored\n", kName, j["separatorLength"].type_name());
+        if (j.contains("alignKeys") && !j["alignKeys"].is_boolean())
+            std::fprintf(stderr, "%s: 'alignKeys' is %s (expected bool) — ignored\n", kName, j["alignKeys"].type_name());
+        if (j.contains("theme") && !j["theme"].is_string())
+            std::fprintf(stderr, "%s: 'theme' is %s (expected string) — ignored\n", kName, j["theme"].type_name());
         std::fprintf(stdout, "%s: config at %s is valid\n", kName, path.c_str());
         return 0;
     }
@@ -1066,6 +1108,7 @@ int run(int argc, char** argv) {
     // Customization knobs from config (CLI --values-only wins over config hideKeys)
     if (cfg.contains("boldKeys") && cfg["boldKeys"].is_boolean()) ctx.boldKeys = cfg["boldKeys"].get<bool>();
     if (cfg.contains("hideKeys") && cfg["hideKeys"].is_boolean() && cfg["hideKeys"].get<bool>()) ctx.hideKeys = true;
+    if (cfg.contains("alignKeys") && cfg["alignKeys"].is_boolean()) ctx.alignKeys = cfg["alignKeys"].get<bool>();
     if (cfg.contains("separatorLength") && cfg["separatorLength"].is_number()) {
         double d = cfg["separatorLength"].get<double>(); // get<int> on out-of-range floats would be UB
         ctx.separatorLength = d < 0 ? 0 : d > 200 ? 200 : static_cast<int>(d);
@@ -1157,14 +1200,17 @@ int run(int argc, char** argv) {
     };
     auto lastAlert = std::chrono::steady_clock::time_point{};
 
-    // Color resolution: --color / --no-color override config & env.
+    // Color resolution: --color / --no-color override everything; otherwise
+    // auto-enable on a TTY unless NO_COLOR is set, TERM=dumb or colors:false.
     const char* colorterm = std::getenv("COLORTERM");
     bool envTruecolor = colorterm && (std::string_view{colorterm}.find("truecolor") != std::string_view::npos
                                        || std::string_view{colorterm}.find("24bit") != std::string_view::npos);
     bool cfgTruecolor = cfg.contains("truecolor") && cfg["truecolor"].is_boolean() && cfg["truecolor"].get<bool>();
     bool cfgColor = !cfg.contains("colors") || (cfg["colors"].is_boolean() ? cfg["colors"].get<bool>() : true);
-    ctx.truecolor = (cfgTruecolor || envTruecolor) && colorMode != -1;
-    ctx.color = colorMode == 1 ? true : (colorMode == -1 ? false : cfgColor);
+    if (colorMode == 1) ctx.color = true;
+    else if (colorMode == -1 || !cfgColor || envNoColor() || termIsDumb()) ctx.color = false;
+    else ctx.color = isatty(STDOUT_FILENO) != 0;
+    ctx.truecolor = ctx.color && (cfgTruecolor || envTruecolor);
 
     if (wantGenConfig) {
         std::string tmpl =
@@ -1174,9 +1220,11 @@ int run(int argc, char** argv) {
             "  \"modules\": [\"title\",\"os\",\"kernel\",\"host\",\"cpu\",\"cpufreq\",\"memory\",\"swap\",\"loadavg\",\"disk\",\"uptime\",\"packages\",\"shell\",\"terminal\",\"localip\",\"datetime\",\"separator\",\"colors\"],\n"
             "  \"colors\": true,          // master color switch\n"
             "  \"truecolor\": true,        // use 24-bit ANSI (\\033[38;2;R;G;Bm) keys & blocks\n"
+            "  // \"theme\": \"greenit\",      // key/title colour preset (default greenit; see --list-themes)\n"
             "  // \"keyColor\": \"#78B4FF\",   // hex RGB (or [r,g,b]) for the key column\n"
             "  // \"boldKeys\": true,       // render keys in bold\n"
             "  // \"hideKeys\": false,      // true => print values only, no keys (like --values-only)\n"
+            "  // \"alignKeys\": true,       // pad keys so values line up (default true)\n"
             "  // \"separatorLength\": 14,    // '─' count for the Separator module\n"
             "  // per-module key rename: entries may be { \"name\": \"cpu\", \"key\": \"Processor\" }\n"
             "  // \"command\": \"date\",    // Command module: run this sh -c string, prints the first line\n"
@@ -1270,6 +1318,7 @@ int run(int argc, char** argv) {
             if (std::find(deduped.begin(), deduped.end(), m) == deduped.end()) deduped.push_back(m);
         mods.swap(deduped);
     }
+    ctx.keyWidth = computeKeyWidth(ctx, mods);
 
     // Alerts read their source modules out of the context; make sure those are
     // detected even when the user did not display them. They are detected on a

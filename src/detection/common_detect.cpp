@@ -63,7 +63,11 @@ void detectCpu(FFContext& ctx) {
         if (cores <= 0) cores = 1;
     }
     char out[288];
-    std::snprintf(out, sizeof out, "%s (%d cores)", name.c_str(), cores);
+    struct utsname un{};
+    if (uname(&un) == 0 && un.machine[0] != '\0')
+        std::snprintf(out, sizeof out, "%s (%d cores, %s)", name.c_str(), cores, un.machine);
+    else
+        std::snprintf(out, sizeof out, "%s (%d cores)", name.c_str(), cores);
     ctx.cpuLine = std::string{out};
 }
 
@@ -189,8 +193,9 @@ void detectMemory(FFContext& ctx) {
     if (total == 0) { ctx.memLine = std::unexpected(Error{"MemTotal missing"}); return; }
     uint64_t used = avail < total ? total - avail : 0;
     char out[160];
-    std::snprintf(out, sizeof out, "%.1f GiB used / %.1f GiB",
-                  used  / KIB_PER_GIB, total / KIB_PER_GIB);
+    std::snprintf(out, sizeof out, "%.1f GiB used / %.1f GiB (%.0f%%)",
+                  used / KIB_PER_GIB, total / KIB_PER_GIB,
+                  static_cast<double>(used) * 100.0 / static_cast<double>(total));
     ctx.memLine = std::string{out};
 }
 
@@ -214,7 +219,9 @@ void detectSwap(FFContext& ctx) {
     if (total == 0) { ctx.swapLine = std::string{"disabled"}; return; }
     uint64_t used = freek < total ? total - freek : 0;
     char out[128];
-    std::snprintf(out, sizeof out, "%.1f GiB used / %.1f GiB", used / KIB_PER_GIB, total / KIB_PER_GIB);
+    std::snprintf(out, sizeof out, "%.1f GiB used / %.1f GiB (%.0f%%)",
+                  used / KIB_PER_GIB, total / KIB_PER_GIB,
+                  static_cast<double>(used) * 100.0 / static_cast<double>(total));
     ctx.swapLine = std::string{out};
 }
 
@@ -264,7 +271,9 @@ void detectDisk(FFContext& ctx) {
     uint64_t free  = static_cast<uint64_t>(st.f_bfree)  * bs;
     uint64_t used  = total > free ? total - free : 0;
     char out[160];
-    std::snprintf(out, sizeof out, "%.1f GiB used / %.1f GiB", used / 1073741824.0, total / 1073741824.0);
+    std::snprintf(out, sizeof out, "%.1f GiB used / %.1f GiB (%.0f%%)",
+                  used / 1073741824.0, total / 1073741824.0,
+                  static_cast<double>(used) * 100.0 / static_cast<double>(total));
     ctx.diskLine = std::string{out};
 }
 

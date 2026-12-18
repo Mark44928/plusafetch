@@ -14,13 +14,44 @@ namespace plf {
 void initOptionsDefault(void*) noexcept {}
 void destroyOptionsDefault(void*) noexcept {}
 
+// Display width of a key in terminal cells: UTF-8 code points, not bytes.
+// shortcut: CJK/emoji double-width keys are counted as one cell; upgrade if
+// wide-glyph renames become common.
+static int keyDisplayWidth(std::string_view s) {
+    int width = 0;
+    for (unsigned char c : s) if ((c & 0xC0) != 0x80) ++width;
+    return width;
+}
+
+std::string moduleKey(const FFContext& ctx, const FFModuleBaseInfo& module) {
+    std::string key;
+    if (module.name && std::strcmp(module.name, "command") == 0 && !ctx.configCommandKey.empty()) {
+        key = ctx.configCommandKey;
+    } else if (module.displayName && *module.displayName) {
+        key = module.displayName;
+    } else if (module.name) {
+        key = module.name;
+        if (!key.empty()) key[0] = (char)std::toupper((unsigned char)key[0]);
+    }
+    auto rename = ctx.keyRenames.find(module.name ? module.name : "");
+    if (rename != ctx.keyRenames.end() && !rename->second.empty()) key = rename->second;
+    return key;
+}
+
 // In this registry, `options` IS the module's own FFModuleBaseInfo* (set by main).
 // Shared key/value line renderer: honors hideKeys, key renames, keyColor,
-// boldKeys, and strips control bytes from the key (they could forge escapes).
+// boldKeys, key alignment, dims N/A, and strips control bytes from keys/values
+// (they could forge escapes).
 void printKeyLine(FFContext& ctx, const std::string& rawKey, const std::string& value) noexcept {
     std::string key = sanitizeForTerminal(rawKey);
-    if (ctx.hideKeys) {
+    const bool isNA = value == "N/A";
+    auto appendValue = [&] {
+        if (ctx.color && isNA) ffStrbufAppendS(ctx.frame.b, "\033[2m");
         ffStrbufAppendS(ctx.frame.b, sanitizeForTerminal(value).c_str());
+        if (ctx.color && isNA) ffStrbufAppendS(ctx.frame.b, "\033[0m");
+    };
+    if (ctx.hideKeys) {
+        appendValue();
         ffStrbufAppendC(ctx.frame.b, '\n');
         return;
     }
@@ -29,23 +60,26 @@ void printKeyLine(FFContext& ctx, const std::string& rawKey, const std::string& 
     const char* reset  = "";
     if (ctx.color) {
         reset = "\033[0m";
-        if (ctx.keyColorSet) {
-            if (ctx.boldKeys)
-                std::snprintf(esc, sizeof esc, "\033[1;38;2;%u;%u;%um", (unsigned)ctx.keyColorR, (unsigned)ctx.keyColorG, (unsigned)ctx.keyColorB);
-            else
-                std::snprintf(esc, sizeof esc, "\033[38;2;%u;%u;%um", (unsigned)ctx.keyColorR, (unsigned)ctx.keyColorG, (unsigned)ctx.keyColorB);
-            keyCol = esc;
-        } else if (ctx.boldKeys) {
-            keyCol = ctx.truecolor ? "\033[1;38;2;120;180;255m" : "\033[1;36m";
+        // Theme colour needs truecolor; a 16-colour terminal falls back to
+        // ANSI cyan rather than emitting unsupported 24-bit SGR codes.
+        if (ctx.truecolor) {
+            std::snprintf(esc, sizeof esc, "\033[%s38;2;%u;%u;%um",
+                          ctx.boldKeys ? "1;" : "",
+                          (unsigned)ctx.keyColorR, (unsigned)ctx.keyColorG, (unsigned)ctx.keyColorB);
         } else {
-            keyCol = ctx.truecolor ? "\033[38;2;120;180;255m" : "\033[36m";
+            std::snprintf(esc, sizeof esc, "\033[%sm", ctx.boldKeys ? "1;36" : "36");
         }
+        keyCol = esc;
     }
     ffStrbufAppendS(ctx.frame.b, keyCol);
     ffStrbufAppendS(ctx.frame.b, key.c_str());
     ffStrbufAppendS(ctx.frame.b, reset);
+    if (ctx.alignKeys && ctx.keyWidth > 0) {
+        const int w = keyDisplayWidth(key);
+        for (int i = w; i < ctx.keyWidth; ++i) ffStrbufAppendC(ctx.frame.b, ' ');
+    }
     ffStrbufAppendS(ctx.frame.b, ": ");
-    ffStrbufAppendS(ctx.frame.b, sanitizeForTerminal(value).c_str());
+    appendValue();
     ffStrbufAppendC(ctx.frame.b, '\n');
 }
 
@@ -58,11 +92,20 @@ void printModuleDefault(void* options) noexcept {
     }
     auto v = self->moduleValue(ctx);
     std::string value = v ? std::move(*v) : "N/A";
-    std::string key{self->displayName ? self->displayName : self->name};
-    if (!self->displayName && !key.empty()) key[0] = (char)std::toupper((unsigned char)key[0]);
-    auto rename = ctx.keyRenames.find(self->name);
-    if (rename != ctx.keyRenames.end() && !rename->second.empty()) key = rename->second;
-    printKeyLine(ctx, key, value);
+    printKeyLine(ctx, moduleKey(ctx, *self), value);
+}
+
+// Widest key among the key: value rows in this layout (title, separator and
+// colors print custom lines and do not participate).
+int computeKeyWidth(const FFContext& ctx, const std::vector<const FFModuleBaseInfo*>& mods) {
+    if (!ctx.alignKeys || ctx.hideKeys) return 0;
+    int width = 0;
+    for (const auto* m : mods) {
+        if (!m || !m->printModule || !m->name) continue;
+        if (m->printModule != &printModuleDefault && std::strcmp(m->name, "command") != 0) continue;
+        width = std::max(width, keyDisplayWidth(sanitizeForTerminal(moduleKey(ctx, *m))));
+    }
+    return width;
 }
 
 bool jsonResultDefault(void* options, nlohmann::json& out) noexcept {

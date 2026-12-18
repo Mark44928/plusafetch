@@ -52,11 +52,14 @@ struct FFContext {
     std::string configCommand;    // "" => Command module shows N/A
     std::string configCommandKey{"Command"};
 
-    // Customization (config "keyColor" / "boldKeys" / "hideKeys" / "separatorLength")
-    unsigned char keyColorR = 120, keyColorG = 180, keyColorB = 255;
+    // Customization (config "keyColor" / "boldKeys" / "hideKeys" / "separatorLength" / "alignKeys")
+    // Defaults are the greenit palette (#7BD88F), matching --doctor.
+    unsigned char keyColorR = 123, keyColorG = 216, keyColorB = 143;
     bool keyColorSet = false;
     bool boldKeys    = false;
     bool hideKeys    = false;
+    bool alignKeys   = true;
+    int  keyWidth    = 0;                          // widest key in the layout for column alignment
     int  separatorLength = 14;                     // '─' count for the Separator module
     std::unordered_map<std::string, std::string> keyRenames; // module name -> custom key
 

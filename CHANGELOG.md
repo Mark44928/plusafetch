@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.8.0] - 2026-12-18
+
+Output and color overhaul — same subprocess-free default path, a calmer and more
+legible frame.
+
+- **Aligned key column**: keys are padded so every `:` and value lines up across the
+  layout; `"alignKeys": false` in the config restores the compact `Key: value` form.
+  The shipped ricer skins drop their hand-padded key strings (alignment does it now).
+- **Theme-driven title and keys**: the title and key column share the theme colour;
+  `greenit` (`#7BD88F`) is the real default now, matching what `--doctor` already
+  reported (the old unstyled fallback was blue `#78B4FF`). On terminals without
+  truecolor, keys fall back to ANSI cyan instead of emitting 24-bit SGR codes.
+- **Dimmed `N/A`**: unsupported module values render dim grey when color is on, so
+  missing data no longer competes with real values.
+- **Color resolution**: colors now auto-enable only on a TTY, honour the standard
+  `NO_COLOR=1` and `TERM=dumb`, and stay overridable with `--color` / `--no-color`.
+  Piped output is plain by default. `--doctor` reports the resolved colour mode and
+  the reason it is off, plus the key alignment state.
+- **`--list-themes` previews**: each preset shows a coloured `Key: value` sample
+  when colour output is active (`--no-color` and pipes keep the plain two-column list).
+- **Richer values**: Memory, Swap and Disk append a `(NN%)` usage percentage; CPU
+  appends the machine architecture from `uname()` (e.g. `MT6762 (8 cores, aarch64)`).
+- **Config/help cleanup**: `alignKeys` joins `--gen-config`, `--verify-config` warns
+  on an `alignKeys` or `theme` of the wrong type, and `--help` is grouped by display,
+  output modes, themes, alerts and diagnostics (documenting `NO_COLOR` too).
+- Tests, README, skins, screenshots and the homepage updated for 0.8.0.
+
 ## [0.7.0] - 2026-12-16
 
 - Added three fast, syscall-only modules to the registry (no subprocesses, all degrade gracefully to `N/A`):

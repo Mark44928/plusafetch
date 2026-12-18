@@ -51,6 +51,14 @@ const std::vector<const FFModuleBaseInfo*>& allModules();
 // Case-insensitive exact match on name; nullptr when absent.
 const FFModuleBaseInfo* findModule(std::string_view name);
 
+// The key column text for a module: displayName/name, the config commandKey
+// for `command`, and any config per-module "key" rename.
+std::string moduleKey(const FFContext& ctx, const FFModuleBaseInfo& module);
+
+// Widest key (: value rows only) in the selected layout, for aligned output.
+// Returns 0 when alignment is off or keys are hidden.
+int computeKeyWidth(const FFContext& ctx, const std::vector<const FFModuleBaseInfo*>& mods);
+
 // Render the --format template; placeholders {name} and {~start,len} supported.
 std::string renderFormatTemplate(FFContext& ctx, std::string_view tmpl);
 

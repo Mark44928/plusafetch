@@ -5,9 +5,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="$ROOT/plusafetch"
 
 out="$("$BIN" --no-color --modules os,cpu,memory --exclude cpu)"
-grep -q '^OS:' <<<"$out"
-grep -q '^Memory:' <<<"$out"
-if grep -q '^CPU:' <<<"$out"; then
+grep -Eq '^OS *:' <<<"$out"
+grep -Eq '^Memory *:' <<<"$out"
+if grep -Eq '^CPU *:' <<<"$out"; then
     echo "exclude did not drop CPU:"
     printf '%s\n' "$out"
     exit 1
@@ -23,7 +23,7 @@ for m in localip cpufreq processes; do
 done
 
 # localip: either N/A or an IPv4 dotted-quad (loopback allowed as fallback).
-lip="$("$BIN" --no-color --modules localip | sed 's/^Local IP: //')"
+lip="$("$BIN" --no-color --modules localip | sed -E 's/^Local IP *: //')"
 if [ "$lip" != "N/A" ]; then
     ip="${lip%% *}"                       # strip any " (iface)" suffix
     echo "$ip" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$' \
@@ -31,7 +31,7 @@ if [ "$lip" != "N/A" ]; then
 fi
 
 # cpufreq: either N/A or "<n> GHz" / "<n> MHz" (optionally with a max).
-cf="$("$BIN" --no-color --modules cpufreq | sed 's/^CPU Freq: //')"
+cf="$("$BIN" --no-color --modules cpufreq | sed -E 's/^CPU Freq *: //')"
 if [ "$cf" != "N/A" ]; then
     echo "$cf" | grep -Eq '^[0-9]+(\.[0-9]+)? (GHz|MHz)' \
         || { echo "cpufreq not a frequency: '$cf'"; exit 1; }
@@ -39,7 +39,7 @@ fi
 
 # processes: either N/A or a non-negative integer (a saturated u16 renders
 # as "65535+" so it is never mistaken for an exact count).
-pr="$("$BIN" --no-color --modules processes | sed 's/^Processes: //')"
+pr="$("$BIN" --no-color --modules processes | sed -E 's/^Processes *: //')"
 if [ "$pr" != "N/A" ]; then
     echo "$pr" | grep -Eq '^[0-9]+\+?$' || { echo "processes not a count: '$pr'"; exit 1; }
 fi
@@ -60,8 +60,8 @@ done
 # Default layout must render end-to-end and now carry the new fast lines
 # (value or N/A — the label is always printed).
 full="$("$BIN" --no-color)"
-grep -q '^CPU Freq:' <<<"$full" || { echo "default layout missing CPU Freq"; exit 1; }
-grep -q '^Local IP:' <<<"$full" || { echo "default layout missing Local IP"; exit 1; }
+grep -Eq '^CPU Freq *:' <<<"$full" || { echo "default layout missing CPU Freq"; exit 1; }
+grep -Eq '^Local IP *:' <<<"$full" || { echo "default layout missing Local IP"; exit 1; }
 
 # --- 0.7.0 audit fixes ------------------------------------------------------
 
@@ -70,13 +70,13 @@ trap 'rm -rf "$CFG"' EXIT
 
 # duplicate --modules entries are deduped (first occurrence wins)
 dedup="$("$BIN" --no-color --modules memory,memory,os)"
-memLines=$(grep -c '^Memory:' <<<"$dedup" || true)
+memLines=$(grep -cE '^Memory *:' <<<"$dedup" || true)
 [ "$memLines" -eq 1 ] || { echo "duplicate module not deduped ($memLines Memory lines)"; exit 1; }
 
 # empty CSV tokens are skipped silently, valid ones still render
 sparse="$("$BIN" --no-color --modules 'os,,cpu' 2>&1)"
-grep -q '^OS:' <<<"$sparse" || { echo "sparse --modules lost OS"; exit 1; }
-grep -q '^CPU:' <<<"$sparse" || { echo "sparse --modules lost CPU"; exit 1; }
+grep -Eq '^OS *:' <<<"$sparse" || { echo "sparse --modules lost OS"; exit 1; }
+grep -Eq '^CPU *:' <<<"$sparse" || { echo "sparse --modules lost CPU"; exit 1; }
 if grep -q "unknown module ''" <<<"$sparse"; then
     echo "empty CSV token produced an unknown-module warning"; exit 1
 fi
@@ -150,7 +150,7 @@ echo '{"percentage":42,"status":"CHARGING"}'
 echo "wrapper noise that must never reach stdout" >&2
 EOS
     chmod +x "$CFG/fakebin/termux-battery-status"
-    bat="$(PATH="$CFG/fakebin:$PATH" "$BIN" --no-color --modules battery | sed 's/^Battery: //')"
+    bat="$(PATH="$CFG/fakebin:$PATH" "$BIN" --no-color --modules battery | sed -E 's/^Battery *: //')"
     case "$bat" in
         "42% (CHARGING)") ;;
         *) echo "battery via fake termux-api failed (timeout or stderr merge?): '$bat'"; exit 1 ;;
@@ -173,5 +173,58 @@ for t in $("$BIN" --list-themes | cut -d' ' -f1); do
 done
 grep -q -- '--exclude' "$ROOT/completions/plusafetch.bash" || { echo "bash completion missing --exclude"; exit 1; }
 grep -q -- '--exclude' "$ROOT/completions/_plusafetch" || { echo "zsh completion missing --exclude"; exit 1; }
+
+# --- 0.8.0 overhaul checks --------------------------------------------------
+# aligned key column: every "Key: value" row puts its colon in the same column
+aligned="$(PLUSAFETCH_CONFIG="$CFG/none.jsonc" "$BIN" --no-color --modules os,kernel,cpufreq,localip)"
+cols="$(awk '{print index($0, ":")}' <<<"$aligned" | sort -u)"
+[ "$(printf '%s\n' "$cols" | wc -l | tr -d ' ')" -eq 1 ] \
+    || { echo "key column not aligned:"; printf '%s\n' "$aligned"; exit 1; }
+# alignKeys:false disables the padding
+printf '{ "modules": ["os", "kernel"], "alignKeys": false }\n' > "$CFG/align-off.jsonc"
+unaligned="$(PLUSAFETCH_CONFIG="$CFG/align-off.jsonc" "$BIN" --no-color)"
+grep -q '^OS: ' <<<"$unaligned" || { echo "alignKeys:false still padded"; printf '%s\n' "$unaligned"; exit 1; }
+
+# piped default output is plain (colors auto-enable only on a TTY)
+plain="$(PLUSAFETCH_CONFIG="$CFG/none.jsonc" "$BIN" --modules os)"
+case "$plain" in *$'\033['*) echo "piped default output emitted ANSI color"; exit 1 ;; esac
+# --color forces ANSI in a pipe; --no-color strips it
+forced="$(PLUSAFETCH_CONFIG="$CFG/none.jsonc" COLORTERM=truecolor "$BIN" --color --modules os)"
+case "$forced" in *$'\033['*) ;; *) echo "--color did not emit ANSI color"; exit 1 ;; esac
+case "$(PLUSAFETCH_CONFIG="$CFG/none.jsonc" "$BIN" --no-color --modules os)" in
+    *$'\033['*) echo "--no-color leaked ANSI"; exit 1 ;;
+esac
+# the default theme is greenit (#7BD88F -> 123;216;143), matching --doctor
+case "$forced" in *"38;2;123;216;143m"*) ;; *) echo "default theme is not greenit"; exit 1 ;; esac
+# unsupported values print a dimmed N/A (command without config -> N/A)
+dim="$(PLUSAFETCH_CONFIG="$CFG/none.jsonc" COLORTERM=truecolor "$BIN" --color --modules command)"
+case "$dim" in *$'\033[2mN/A\033[0m'*) ;; *) echo "N/A value is not dimmed"; exit 1 ;; esac
+
+# memory and disk carry a usage percent
+mem="$("$BIN" --no-color --modules memory | sed -E 's/^Memory *: //')"
+echo "$mem" | grep -Eq '^[0-9]+\.[0-9] GiB used / [0-9]+\.[0-9] GiB \([0-9]+%\)$' \
+    || { echo "memory missing usage percent: '$mem'"; exit 1; }
+disk="$("$BIN" --no-color --modules disk | sed -E 's/^Disk *: //')"
+echo "$disk" | grep -Eq '^[0-9]+\.[0-9] GiB used / [0-9]+\.[0-9] GiB \([0-9]+%\)$' \
+    || { echo "disk missing usage percent: '$disk'"; exit 1; }
+
+# --list-themes: plain in a pipe, colour previews with --color
+case "$("$BIN" --list-themes)" in *$'\033['*) echo "--list-themes colored in a pipe"; exit 1 ;; esac
+case "$("$BIN" --color --list-themes)" in
+    *$'\033[38;2;'*'Key'*': value'*) ;;
+    *) echo "--list-themes preview missing"; exit 1 ;;
+esac
+
+# --gen-config documents alignKeys and it round-trips --verify-config
+grep -q 'alignKeys' "$CFG/config.jsonc" || { echo "gen-config missing alignKeys"; exit 1; }
+printf '{ "modules": ["os"], "alignKeys": "yes" }\n' > "$CFG/badalign.jsonc"
+PLUSAFETCH_CONFIG="$CFG/badalign.jsonc" "$BIN" --verify-config >/dev/null 2>"$CFG/badalign.err"
+grep -q "'alignKeys' is string" "$CFG/badalign.err" || { echo "verify-config missed alignKeys type"; exit 1; }
+
+# --doctor honours --color / --no-color in its color line
+COLORTERM=truecolor PLUSAFETCH_CONFIG="$CFG/none.jsonc" "$BIN" --doctor --color >"$CFG/doctor3.out" 2>&1 || true
+grep -q '  color       truecolor' "$CFG/doctor3.out" || { echo "doctor --color not reflected"; cat "$CFG/doctor3.out"; exit 1; }
+PLUSAFETCH_CONFIG="$CFG/none.jsonc" "$BIN" --doctor --no-color >"$CFG/doctor4.out" 2>&1 || true
+grep -q 'off (--no-color)' "$CFG/doctor4.out" || { echo "doctor --no-color not reflected"; cat "$CFG/doctor4.out"; exit 1; }
 
 echo "modules smoke OK"

@@ -162,9 +162,21 @@ static std::string titleText(const FFContext& ctx) {
 static void printTitleModule(void*) noexcept {
     FFContext& ctx = *g_ctx;
     std::string t = titleText(ctx);
-    if (ctx.color) ffStrbufAppendS(ctx.frame.b, ctx.truecolor ? "\033[1;38;2;226;232;255m" : "\033[1;97m");
+    char esc[48];
+    const char* titleCol = "";
+    const char* reset = "";
+    if (ctx.color) {
+        reset = "\033[0m";
+        if (ctx.truecolor)
+            std::snprintf(esc, sizeof esc, "\033[1;38;2;%u;%u;%um",
+                          (unsigned)ctx.keyColorR, (unsigned)ctx.keyColorG, (unsigned)ctx.keyColorB);
+        else
+            std::snprintf(esc, sizeof esc, "\033[1;36m");
+        titleCol = esc;
+    }
+    ffStrbufAppendS(ctx.frame.b, titleCol);
     ffStrbufAppendS(ctx.frame.b, sanitizeForTerminal(t).c_str()); // env/model strings are untrusted
-    if (ctx.color) ffStrbufAppendS(ctx.frame.b, "\033[0m");
+    ffStrbufAppendS(ctx.frame.b, reset);
     ffStrbufAppendC(ctx.frame.b, '\n');
 }
 extern const FFModuleBaseInfo kTitleModuleInfo{ "title", "Title", "user@host header (bold when color is on)",

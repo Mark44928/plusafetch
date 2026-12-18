@@ -8,7 +8,7 @@ A modular **C++23** system fetch tool for **Termux (Android, unrooted)** with a 
 Fastfetch-style module registry, zero-allocation string buffers, parallel detection, single-write output.
 **No logo. Ever.** Text and data only.
 
-> Status: v0.7.0 · text-only · MIT
+> Status: v0.8.0 · text-only · MIT
 
 <!-- screenshots -->
 
@@ -90,14 +90,29 @@ plusafetch
 | `plusafetch --html-report [FILE]` | write a standalone offline HTML trend report from the report log (default `$XDG_STATE_HOME/plusafetch/report.html`) |
 | `plusafetch --gen-config` | write JSONC config (atomic, see below) |
 | `plusafetch --list-modules` | list every registered module |
+| `plusafetch --list-themes` | list built-in colour themes with colour previews |
+| `plusafetch --theme NAME` | apply a built-in colour theme (key/title colour) |
 | `plusafetch --notify` | send a Termux notification when done (Android only) |
-| `plusafetch --no-color` | disable colors (auto when `COLORTERM` is absent) |
+| `plusafetch --no-color` | disable colors (auto: on TTY only; also `NO_COLOR=1`) |
+| `plusafetch --color` | always emit colors, even when piped |
 
 ### Example `--format`
 
 ```sh
 plusafetch --format 'os={os} cpu={cpu} mem={memory}'
 ```
+
+### Layout and color
+
+Keys are padded so every `:` lines up in one column — values start at the same
+position regardless of the module list (`"alignKeys": false` in the config restores
+the compact `Key: value` form). Unsupported values render as a dimmed `N/A`. The
+title and key column take the theme colour: greenit (`#7BD88F`) by default, or any
+preset (see below). On a terminal without truecolor support, keys fall back to ANSI
+cyan instead of emitting 24-bit codes.
+
+Color is automatic: on a TTY it is on (truecolor when `COLORTERM` says so), piped
+output is plain, and `NO_COLOR=1` disables it. `--color` / `--no-color` always win.
 
 ### Config (`$HOME/.config/plusafetch/config.jsonc`)
 
@@ -109,11 +124,13 @@ JSONC with comments (stripped before strict parsing). `$XDG_CONFIG_HOME` is hono
   "modules": ["title","os","kernel","host","cpu","cpufreq","memory","swap","loadavg","disk",
               "uptime","packages","shell","terminal","localip","datetime","separator","colors"],
   // per-module key rename: {"name": "cpu", "key": "Processor"} (render + JSON)
+  "theme": "greenit",  // key/title colour preset (or keyColor below)
   "colors": true,      // master switch
   "truecolor": true,   // 24-bit ANSI (\\033[38;2;R;G;Bm)
   "keyColor": "#78b4ff", // hex RGB (or [r,g,b]) for the key column
   "boldKeys": false,   // bold key labels
   "hideKeys": false,   // values-only mode (like --values-only)
+  "alignKeys": true,   // pad keys so : and values line up
   "separatorLength": 14, // Separator module dash count (0..200)
   //"command": "date", // Command module: sh -c string, first line is printed
   //"commandKey": "Uptime" // label for the Command module
@@ -124,7 +141,8 @@ JSONC with comments (stripped before strict parsing). `$XDG_CONFIG_HOME` is hono
 
 `plusafetch --doctor` is the quick environment check: it reports whether the
 config exists and parses, which theme/key colour will win, the active colour
-mode, registered/default/`--all` module counts, termux-api availability, the
+mode (and why it is off when piped or `NO_COLOR` is set), key alignment,
+registered/default/`--all` module counts, termux-api availability, the
 detected platform and `TMPDIR`. It exits 65 when the config or theme is invalid.
 
 ### Statusline
@@ -209,14 +227,18 @@ All four skins are validated by `make skins` (CI-friendly).
 
 ### Colour themes
 
-Built-in presets set the key colour without a config rewrite (inspired by the
-fastfetch theme configs and Starship palettes):
+Built-in presets set the key/title colour without a config rewrite (inspired by the
+fastfetch theme configs and Starship palettes). `greenit` (`#7BD88F`) is the
+default:
 
 ```bash
 plusafetch --list-themes     # greenit, bluney, yellen, catppuccin-mocha, dracula,
                              # gruvbox, nord, rose-pine, solarized, tokyo-night, mono
 plusafetch --theme bluney    # keys in #7DBBFF
 ```
+
+`--list-themes` prints a coloured `Key: value` preview next to each preset when
+colour output is active (a TTY, or `--color`).
 
 Or keep it in the config:
 
@@ -247,10 +269,10 @@ or source them directly: `source completions/plusafetch.bash`.
 | --- | --- | --- |
 | OS | `/etc/os-release` (Linux) / NDK props incl. SDK level (Android) | `N/A` |
 | Kernel | `uname()` | `N/A` |
-| CPU | `/proc/cpuinfo` (`model name`/`Hardware`/`Processor` + core count) | `N/A` |
+| CPU | `/proc/cpuinfo` (`model name`/`Hardware`/`Processor` + core count) + `uname().machine` arch | `N/A` |
 | CPU Freq | `/sys/devices/system/cpu/cpu0/cpufreq/*` (kHz → GHz, cur + max); falls back to `cpu MHz` from `/proc/cpuinfo` | `N/A` |
-| Memory | `/proc/meminfo` (`MemTotal`/`MemAvailable`) | `N/A` |
-| Disk | Android: `statvfs("/data")` · Linux: `statvfs("/")` | `N/A` |
+| Memory | `/proc/meminfo` (`MemTotal`/`MemAvailable`), used/total + `(NN%)` | `N/A` |
+| Disk | Android: `statvfs("/data")` · Linux: `statvfs("/")`, used/total + `(NN%)` | `N/A` |
 | Uptime | `CLOCK_BOOTTIME` (kernel boot time incl. suspend — works unrooted); falls back to `/proc/uptime` | `N/A` |
 | Packages | dpkg `status` paragraphs / `rpm -qa` | `N/A` |
 | Processes | `sysinfo(2)` `procs` (SELinux-allowed unrooted on Android; u16, caps at 65535; `--all` layout) | `N/A` |
@@ -268,7 +290,7 @@ or source them directly: `source completions/plusafetch.bash`.
 
 ## Performance
 
-Default layout does **zero subprocesses** — everything is a `uname()`/`statvfs()`/`getifaddrs()`/`sysinfo()` syscall, a bounded sysfs/`/proc` file read (plus one `opendir`-free dpkg parse of a few hundred KiB) — and detection fans out over `std::jthread`. On an unrooted MediaTek Helio P22, median wall time from process start to single `write()` is **≈28 ms** (measured 26–30 ms over 12 runs on 0.7.0, which added the `cpufreq` and `localip` syscall modules; 0.6.0 measured 22–30 ms without them). The post-audit build re-measured the same default-path performance (interleaved A/B, 30 runs each: identical median and min — no regression). Independent modules (CPU, Memory, Disk, Battery…) each write only their own `FFContext` slot before the render phase joins.
+Default layout does **zero subprocesses** — everything is a `uname()`/`statvfs()`/`getifaddrs()`/`sysinfo()` syscall, a bounded sysfs/`/proc` file read (plus one `opendir`-free dpkg parse of a few hundred KiB) — and detection fans out over `std::jthread`. On an unrooted MediaTek Helio P22, median wall time from process start to single `write()` is **≈28 ms** (measured 26–30 ms over 12 runs on 0.7.0, which added the `cpufreq` and `localip` syscall modules; 0.6.0 measured 22–30 ms without them). 0.8.0 changed rendering/config only — no new detections or subprocesses on the default path. The post-audit build re-measured the same default-path performance (interleaved A/B, 30 runs each: identical median and min — no regression). Independent modules (CPU, Memory, Disk, Battery…) each write only their own `FFContext` slot before the render phase joins.
 
 > The <15 ms aspiration is not fully met including process startup on this device class; the detection phase itself is sub-millisecond. `--all` (Android) spawns long-lived termux-api subprocesses and runs them in parallel — total ≈0.5 s, by design, and the default path never pays for them.
 
